@@ -21,6 +21,20 @@ import { supabase } from "@/lib/supabase";
 import type { Profile } from "@/lib/types";
 import { getDefaultDeviceName, isPasskeySupported } from "./webauthn";
 
+interface PasskeyCredential {
+  id?: string;
+  rawId?: string;
+  type?: string;
+  response?: unknown;
+  clientExtensionResults?: unknown;
+  authenticatorAttachment?: string;
+}
+
+interface AuthErrorLike {
+  name?: string;
+  message?: string;
+}
+
 interface AuthContextValue {
   user: User | null;
   profile: Profile | null;
@@ -63,7 +77,7 @@ interface AuthContextValue {
   // Opcionais para não quebrar mocks de testes existentes
   signInWithPasskey?: (email?: string) => Promise<{ error?: string }>;
   registerPasskey?: (friendlyName?: string) => Promise<{ error?: string }>;
-  removePasskey: () => Promise<{ error: string | null }>;
+  removePasskey: (passkeyId: string) => Promise<{ error: string | null }>;
   showPasskeyPrompt: boolean;
   setShowPasskeyPrompt: (value: boolean) => void;
 }
@@ -167,9 +181,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => subscription.unsubscribe();
   }, [fetchProfile, syncAppVersion]);
 
-  useEffect(() => {
-  if (!user) {
-    setShowPasskeyPrompt(false);
+  const userId = user?.id ?? null;
+
+useEffect(() => {
+  if (!userId) {
     return;
   }
 
@@ -179,7 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data, error } = await supabase
       .from("user_passkeys")
       .select("id")
-      .eq("user_id", user.id);
+      .eq("user_id", userId);
 
     if (cancelled) return;
 
@@ -191,11 +206,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const hasPasskey = (data ?? []).length > 0;
 
-    if (!hasPasskey) {
-      setShowPasskeyPrompt(true);
-    } else {
-      setShowPasskeyPrompt(false);
-    }
+    setShowPasskeyPrompt(!hasPasskey);
   };
 
   checkPasskey();
@@ -203,10 +214,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return () => {
     cancelled = true;
   };
-}, [user?.id]);
+}, [userId]);
 
   // Pergunta ao banco se o usuário é admin (a regra mora na tabela app_admins).
-  const userId = user?.id ?? null;
   useEffect(() => {
     if (!userId) return;
     let alive = true;
@@ -355,25 +365,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return { error: optData.error || "Erro ao iniciar Passkey." };
         }
 
-        let credential: any;
+        let credential: PasskeyCredential | null = null;
 
         if (Capacitor.isNativePlatform()) {
           const nativeOptions =
             optData.options.publicKey ?? optData.options;
 
-          console.log(
-            "[Passkey] nativeOptions:",
-            JSON.stringify(nativeOptions, null, 2),
-          );
-
           const result = await Passkey.authenticate({
             optionsJson: JSON.stringify(nativeOptions),
           });
 
-          console.log("[Passkey] native result:", result);
-
-
-          const rawCredential = result?.credentialJson ?? result?.credential ?? result;
+          const rawCredential = result?.credentialJson;
 
           credential =
             typeof rawCredential === "string"
@@ -417,13 +419,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) return { error: error.message };
 
         return {};
-      } catch (err: any) {
-        if (err?.name === "NotAllowedError") {
+      } catch (error: unknown) {
+        const authError = error as AuthErrorLike;
+
+        if (authError?.name === "NotAllowedError") {
           return { error: "Autenticação cancelada." };
         }
 
         return {
-          error: err?.message || "Erro ao entrar com Chave de acesso.",
+          error:
+            authError?.message ||
+            "Erro ao entrar com Chave de acesso.",
         };
       }
     },
@@ -453,7 +459,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return { error: optData.error || "Erro ao iniciar cadastro." };
         }
 
-        let credential: any;
+        let credential: PasskeyCredential | null = null;
 
         if (Capacitor.isNativePlatform()) {
           const nativeOptions =
@@ -496,60 +502,69 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         return {};
-      } catch (err: any) {
-        if (err?.name === "NotAllowedError") {
+      } catch (error: unknown) {
+        const authError = error as AuthErrorLike;
+
+        if (authError?.name === "NotAllowedError") {
           return { error: "Cadastro de chave de acesso cancelado." };
         }
 
         return {
-          error: err?.message || "Erro ao cadastrar chave de acesso.",
+          error:
+            authError?.message ||
+            "Erro ao salvar chave de acesso.",
         };
       }
     },
     [parseJson],
   );
 
-  const removePasskey = useCallback(async () => {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const accessToken = sessionData.session?.access_token;
+  const removePasskey = useCallback(
+    async (passkeyId: string): Promise<{ error: string | null }> => {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
 
-    if (!accessToken) {
-      return { error: "Faça login novamente." };
-    }
+      if (!accessToken) {
+        return { error: "Faça login novamente." };
+      }
 
-    const response = await fetch("/api/webauthn/remove-passkey", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    });
+      const response = await fetch("/api/webauthn/remove-passkey", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ id: passkeyId }),
+      });
 
-    const text = await response.text();
+      const text = await response.text();
 
-    if (!text) {
-      return {
-        error: `Resposta vazia do servidor (${response.status}).`,
-      };
-    }
+      if (!text) {
+        return {
+          error: `Resposta vazia do servidor (${response.status}).`,
+        };
+      }
 
-    let data: any;
+      let data: { error?: string };
 
-    try {
-      data = JSON.parse(text);
-    } catch {
-      return {
-        error: `Resposta inválida do servidor (${response.status}).`,
-      };
-    }
+      try {
+        data = JSON.parse(text);
+      } catch {
+        return {
+          error: `Resposta inválida do servidor (${response.status}).`,
+        };
+      }
 
-    if (!response.ok) {
-      return {
-        error: data.error || "Erro ao remover a chave de acesso.",
-      };
-    }
+      if (!response.ok) {
+        return {
+          error: data.error || "Erro ao remover a chave de acesso.",
+        };
+      }
 
-    return { error: null };
-  }, []);
+      return { error: null };
+    },
+    [],
+  );
 
   return (
     <AuthContext.Provider
