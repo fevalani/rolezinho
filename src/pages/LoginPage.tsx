@@ -25,7 +25,7 @@ export function LoginPage() {
     if (!signInWithPasskey) return;
     clearMessages();
     setSubmitting(true);
-    const { error: err } = await signInWithPasskey(email);
+    const { error: err } = await signInWithPasskey();
     if (err) setError(err);
     setSubmitting(false);
   };

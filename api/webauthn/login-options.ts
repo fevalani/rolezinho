@@ -3,38 +3,21 @@ import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import { getSupabaseAdmin, rpID } from "./_shared";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-    if (req.method !== "POST") { 
-        return res.status(405).json({
-            error: "Método não permitido",
-        });
+    if (req.method !== "POST") {
+        return res.status(405).json({ error: "Método não permitido" });
     }
+
     try {
         const supabaseAdmin = getSupabaseAdmin();
-        const { email } = req.body ?? {};
-        let allowCredentials: { id: string; transports?: any[] }[] = [];
 
-        if (email && typeof email === "string") {
-            const { data: userId } = await supabaseAdmin.rpc("get_user_id_by_email", {
-                p_email: email.trim().toLowerCase(),
-            });
-
-            if (userId) {
-                const { data: passkeys } = await supabaseAdmin
-                    .from("user_passkeys")
-                    .select("id, transports")
-                    .eq("user_id", userId);
-
-                allowCredentials = (passkeys ?? []).map((pk) => ({
-                    id: pk.id,
-                    transports: pk.transports,
-                }));
-            }
-        }
+        await supabaseAdmin
+            .from("webauthn_challenges")
+            .delete()
+            .lt("expires_at", new Date().toISOString());
 
         const options = await generateAuthenticationOptions({
             rpID,
-            userVerification: "preferred",
-            allowCredentials,
+            userVerification: "required",
         });
 
         const { data: challengeRow, error } = await supabaseAdmin
@@ -46,10 +29,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             .select("id")
             .single();
 
-        if (error) return res.status(500).json({ error: "Erro ao realizar login com chave de acesso" });
+        if (error || !challengeRow) {
+            console.error(error);
+            return res
+                .status(500)
+                .json({ error: "Erro ao realizar login com chave de acesso" });
+        }
 
         return res.status(200).json({ options, challengeId: challengeRow.id });
-    } catch (err: any) {
-        return res.status(500).json({ error: err?.message || "Erro interno" });
+    } catch (err) {
+        console.error(err);
+        return res.status(500).json({ error: "Erro interno" });
     }
 }

@@ -9,15 +9,13 @@ import {
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== "POST") {
-        return res.status(405).json({
-            error: "Método não permitido",
-        });
+        return res.status(405).json({ error: "Método não permitido" });
     }
 
     try {
         const supabaseAdmin = getSupabaseAdmin();
         const user = await getAuthenticatedUser(req);
-        
+
         if (!user || !user.email) {
             return res.status(401).json({ error: "Usuário não autenticado" });
         }
@@ -26,18 +24,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             .from("user_passkeys")
             .select("id, transports")
             .eq("user_id", user.id);
-        
+
         if (passkeysError) {
-            return res.status(500).json({
-                error:"Erro ao verificar chaves de acesso",
-            });
+            console.error(passkeysError);
+            return res.status(500).json({ error: "Erro ao verificar chaves de acesso" });
         }
 
-        if((existingPasskeys ?? []).length > 0) {
-            return res.status(409).json({
-                error: "Você já possui uma chave de acesso cadastrada."
-            });
-        }
+        await supabaseAdmin
+            .from("webauthn_challenges")
+            .delete()
+            .lt("expires_at", new Date().toISOString());
 
         const options = await generateRegistrationOptions({
             rpName,
@@ -51,7 +47,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             })),
             authenticatorSelection: {
                 residentKey: "required",
-                userVerification: "preferred",
+                userVerification: "required",
             },
         });
 
@@ -65,11 +61,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             .select("id")
             .single();
 
-        if (error) return res.status(500).json({ error: "Erro ao gerar chave" });
+        if (error || !challengeRow) {
+            console.error(error);
+            return res.status(500).json({ error: "Erro ao gerar chave" });
+        }
+
         return res.status(200).json({ options, challengeId: challengeRow.id });
-    } catch (err: any) {
-        return res.status(500).json({ error: err?.message || "Erro interno" });
+    } catch (err) {
+        console.error(err);
+        return res.status(500).json({ error: "Erro interno" });
     }
-
 }
-

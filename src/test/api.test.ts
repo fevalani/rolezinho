@@ -3,17 +3,29 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vite
 
 // ── mock do Supabase usado pelo notion-proxy ─────────────────────
 const sb = {
-  user: { id: "u1" } as { id: string } | null,
+  user: { id: "u1" } as
+    | { id: string; email?: string; user_metadata?: { name?: string } }
+    | null,
   conn: { access_token: "secret_tok" } as { access_token: string } | null,
   upsertError: null as { message: string } | null,
   upserts: [] as unknown[],
   deleteError: null as { message: string } | null,
   deletes: [] as [string, unknown][],
   tables: [] as string[],
+  insertError: null as { message: string } | null,
+  inserts: [] as unknown[],
+  rpcs: [] as unknown[],
+  passkeys: [] as { id: string; transports?: string[] }[],
+  passkeysError: null as { message: string } | null,
+  eqs: [] as [string, unknown][],
 };
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
     auth: { getUser: async () => ({ data: { user: sb.user } }) },
+    rpc: async (...a: unknown[]) => {
+      sb.rpcs.push(a);
+      return { data: null };
+    },
     from: (table: string) => {
       sb.tables.push(table);
       const del: any = {
@@ -21,12 +33,32 @@ vi.mock("@supabase/supabase-js", () => ({
           sb.deletes.push([col, val]);
           return del;
         },
+        lt: (col: string, val: unknown) => {
+          sb.deletes.push([`${col}<`, val]);
+          return del;
+        },
         then: (resolve: (v: unknown) => unknown) => resolve({ error: sb.deleteError }),
       };
       const chain: any = {
         select: () => chain,
-        eq: () => chain,
+        eq: (col: string, val: unknown) => {
+          if (table === "user_passkeys") sb.eqs.push([col, val]);
+          return chain;
+        },
+        then:
+          table === "user_passkeys"
+            ? (resolve: (v: unknown) => unknown) =>
+                resolve({ data: sb.passkeys, error: sb.passkeysError })
+            : undefined,
         delete: () => del,
+        insert: (row: unknown) => {
+          sb.inserts.push(row);
+          return chain;
+        },
+        single: async () => ({
+          data: sb.insertError ? null : { id: "ch1" },
+          error: sb.insertError,
+        }),
         maybeSingle: async () => ({ data: sb.conn }),
         upsert: async (row: unknown) => {
           sb.upserts.push(row);
@@ -43,7 +75,8 @@ import sportsdb from "../../api/sportsdb-proxy";
 import lance from "../../api/lance-proxy";
 import notion from "../../api/notion-proxy";
 import { GET as ogAgenda } from "../../api/og-agenda";
-import removePasskey from "../../api/webauthn/remove-passkey"
+import removePasskey from "../../api/webauthn/remove-passkey";
+import registerOptions from "../../api/webauthn/register-options";
 
 function mockRes() {
   const res: any = { statusCode: 200, body: undefined, headers: {} as Record<string, string> };
@@ -76,6 +109,12 @@ beforeEach(() => {
   sb.deleteError = null;
   sb.deletes = [];
   sb.tables = [];
+  sb.insertError = null;
+  sb.inserts = [];
+  sb.rpcs = [];
+  sb.passkeys = [];
+  sb.passkeysError = null;
+  sb.eqs = [];
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -379,4 +418,82 @@ describe("api/webauthn/remove-passkey", () => {
     expect(res.statusCode).toBe(500);
     expect(JSON.stringify(res.body)).not.toContain("interno");
   });
+});
+
+describe("api/webauthn/register-options", () => {
+  beforeAll(() => {
+    process.env.SUPABASE_URL ??= "http://localhost:54321";
+    process.env.SUPABASE_SERVICE_ROLE_KEY ??= "service-key-teste";
+  });
+
+  let errSpy: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    sb.user = { id: "u1", email: "ze@test.com", user_metadata: { name: "Zé" } };
+  });
+  afterEach(() => errSpy.mockRestore());
+
+  const call = async (token: string | null = "jwt", method = "POST") => {
+    const res = mockRes();
+    const headers = token === null ? {} : { authorization: `Bearer ${token}` };
+    await registerOptions({ method, headers, body: {} } as any, res);
+    return res;
+  };
+
+  it("só aceita POST", async () => {
+    expect((await call("jwt", "GET")).statusCode).toBe(405);
+  });
+  it("sem token responde 401", async () => {
+    expect((await call(null)).statusCode).toBe(401);
+    expect(sb.inserts).toHaveLength(0);
+  });
+  it("sessão inválida responde 401", async () => {
+    sb.user = null;
+    expect((await call()).statusCode).toBe(401);
+  });
+  it("usuário sem e-mail responde 401", async () => {
+    sb.user = { id: "u1" };
+    expect((await call()).statusCode).toBe(401);
+  });
+  it("primeira chave: exige chave descobrível e verificação do usuário", async () => {
+    const res = await call();
+    expect(res.statusCode).toBe(200);
+    const o = res.body.options;
+    expect(o.authenticatorSelection.residentKey).toBe("required");
+    expect(o.authenticatorSelection.userVerification).toBe("required");
+    expect(o.excludeCredentials ?? []).toHaveLength(0);
+  });
+  it("segunda chave é permitida e exclui as já cadastradas", async () => {
+    sb.passkeys = [{ id: "cred-1", transports: ["internal"] }];
+    const res = await call();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.options.excludeCredentials.map((c: any) => c.id)).toEqual(["cred-1"]);
+  });
+  it("lista só as chaves do usuário do token", async () => {
+    await call();
+    expect(sb.eqs).toContainEqual(["user_id", "u1"]);
+  });
+  it("grava o desafio com o user_id e apaga os vencidos", async () => {
+    await call();
+    expect(sb.inserts[0]).toMatchObject({ user_id: "u1" });
+    expect(sb.deletes.some(([c]) => c === "expires_at<")).toBe(true);
+  });
+  it("erro ao listar chaves vira 500 genérico", async () => {
+    sb.passkeysError = { message: "detalhe interno do banco" };
+    const res = await call();
+    expect(res.statusCode).toBe(500);
+    expect(JSON.stringify(res.body)).not.toContain("interno");
+  });
+  it("erro ao salvar o desafio vira 500 genérico", async () => {
+    sb.passkeysError = { message: "SEGREDO_DO_BANCO" };
+    const res = await call();
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: "Erro ao verificar chaves de acesso"});
+  });
+  it("erro ao salvar o desafio vira 500 genérico", async () => {
+    sb.insertError = {message: "SEGREDO_DO_BAANCO"};
+    const res = await call();
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: "Erro ao gerar chave"});
+  })
 });
