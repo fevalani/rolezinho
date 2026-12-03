@@ -820,3 +820,38 @@ describe("api/webauthn/register-verify", () => {
     expect(JSON.stringify(res.body)).not.toContain("SEGREDO");
   });
 });
+
+describe("api/webauthn/_shared origens esperadas", () => {
+  afterEach(() => {
+    delete process.env.WEBAUTHN_EXTRA_ORIGINS;
+    vi.resetModules();
+  });
+  const load = async () => {
+    vi.resetModules();
+    return (await import("../../api/webauthn/_shared")).expectedOrigins;
+  };
+
+  it("inclui a origem web e a do app de release", async () => {
+    const o = await load();
+    expect(o[0]).toMatch(/^https:\/\//);
+    expect(o.some((x) => x.startsWith("android:apk-key-hash:"))).toBe(true);
+  });
+  it("aceita origens Android extras vindas do ambiente", async () => {
+    process.env.WEBAUTHN_EXTRA_ORIGINS = "android:apk-key-hash:HASH_DEBUG_TESTE";
+    expect(await load()).toContain("android:apk-key-hash:HASH_DEBUG_TESTE");
+  });
+  it("ignora origens extras que não são Android e entradas vazias", async () => {
+    process.env.WEBAUTHN_EXTRA_ORIGINS =
+      "https://evil.com, ,android:apk-key-hash:, android:apk-key-hash:OK";
+    const o = await load();
+    expect(o).not.toContain("https://evil.com");
+    expect(o).not.toContain("android:apk-key-hash:");
+    expect(o).toContain("android:apk-key-hash:OK");
+  });
+  it("não repete origens", async () => {
+    const o = await load();
+    process.env.WEBAUTHN_EXTRA_ORIGINS = o.find((x) => x.startsWith("android:")) ?? "";
+    const o2 = await load();
+    expect(new Set(o2).size).toBe(o2.length);
+  });
+});

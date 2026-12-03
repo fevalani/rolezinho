@@ -4,8 +4,23 @@ import type { VercelRequest} from "@vercel/node";
 export const rpName = "Rolezinho Roots";
 export const rpID = process.env.WEBAUTHN_RP_ID || "rolezinho-amigos.vercel.app";
 export const origin = process.env.WEBAUTHN_ORIGIN || "https://rolezinho-amigos.vercel.app";
-export const androidOrigin = "android:apk-key-hash:y_sUca4DUH4PKOEo7qaJPAxg29RMHOr6bbC3sI1APyE"
-export const expectedOrigins = [origin, androidOrigin]
+
+// certificado D0:AD:…:98:1A, que assina o APK distribuído. 
+// fiz algumas alterações no documento sugerido para rodar teste local
+const ANDROID_PREFIX = "android:apk-key-hash:";
+
+export const releaseAndroidOrigin = `${ANDROID_PREFIX}0K3sR5NVfnJdvcaaKTpSazRfa9cqxnybQV4uv0QEmBo`;
+export const androidOrigin = releaseAndroidOrigin;
+
+const extraAndroidOrigins = (process.env.WEBAUTHN_EXTRA_ORIGINS ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter((s) => s.startsWith(ANDROID_PREFIX) && s.length > ANDROID_PREFIX.length);
+
+export const expectedOrigins = [
+  ...new Set([origin, releaseAndroidOrigin, ...extraAndroidOrigins]),
+];
+
 
 let cachedAdmin: SupabaseClient | null = null;
 
