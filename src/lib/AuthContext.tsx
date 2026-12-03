@@ -12,7 +12,6 @@ import type { User, Session } from "@supabase/supabase-js";
 import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
-  //browserSupportsWebAuthn,
   startAuthentication,
   startRegistration,
 } from "@simplewebauthn/browser";
@@ -20,6 +19,20 @@ import { Passkey } from "@/plugins/passkey";
 import { supabase } from "@/lib/supabase";
 import type { Profile } from "@/lib/types";
 import { getDefaultDeviceName, isPasskeySupported } from "./webauthn";
+
+// Em produção/web fica vazio (caminho relativo).
+// VITE_API_BASE_URL no .env.local (que não vai para o Git).
+const API_BASE = (
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
+).replace(/\/$/, "");
+
+function parseCredential(raw: unknown): PasskeyCredential | null {
+  if (!raw) return null;
+  return typeof raw === "string"
+    ? (JSON.parse(raw) as PasskeyCredential)
+    : (raw as PasskeyCredential);
+}
+
 
 interface PasskeyCredential {
   id?: string;
@@ -75,7 +88,7 @@ interface AuthContextValue {
   ) => Promise<void>;
   changePassword: (newPassword: string) => Promise<{ error: string | null }>;
   // Opcionais para não quebrar mocks de testes existentes
-  signInWithPasskey?: (email?: string) => Promise<{ error?: string }>;
+  signInWithPasskey?: () => Promise<{ error?: string }>;
   registerPasskey?: (friendlyName?: string) => Promise<{ error?: string }>;
   removePasskey: (passkeyId: string) => Promise<{ error: string | null }>;
   showPasskeyPrompt: boolean;
@@ -343,124 +356,109 @@ useEffect(() => {
     return { error: null };
   }, []);
 
-  const signInWithPasskey = useCallback(
-    async (email?: string): Promise<{ error?: string }> => {
-      try {
-        const API_URL = "https://stack-chili-subgroup.ngrok-free.dev";
+    const signInWithPasskey = useCallback(async (): Promise<{ error?: string }> => {
+    try {
+      const optRes = await fetch(`${API_BASE}/api/webauthn/login-options`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
 
-        const optRes = await fetch(
-          `${API_URL}/api/webauthn/login-options`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              email: email?.trim().toLowerCase() || undefined,
-            }),
-          },
-        );
+      const optData = await parseJson(optRes);
 
-        const optData = await parseJson(optRes);
+      if (!optRes.ok) {
+        return { error: optData.error || "Erro ao iniciar Passkey." };
+      }
 
-        if (!optRes.ok) {
-          return { error: optData.error || "Erro ao iniciar Passkey." };
-        }
+      let credential: PasskeyCredential | null = null;
 
-        let credential: PasskeyCredential | null = null;
+      if (Capacitor.isNativePlatform()) {
+        const nativeOptions = optData.options.publicKey ?? optData.options;
 
-        if (Capacitor.isNativePlatform()) {
-          const nativeOptions =
-            optData.options.publicKey ?? optData.options;
-
-          const result = await Passkey.authenticate({
-            optionsJson: JSON.stringify(nativeOptions),
-          });
-
-          const rawCredential = result?.credentialJson;
-
-          credential =
-            typeof rawCredential === "string"
-              ? JSON.parse(rawCredential)
-              : rawCredential;credential = JSON.parse(result.credentialJson);
-        } else {
-          if (!isPasskeySupported()) {
-            return {
-              error: "Chave de acesso não suportada neste dispositivo.",
-            };
-          }
-
-          credential = await startAuthentication({
-            optionsJSON: optData.options,
-          });
-        }
-
-        const verifyRes = await fetch(
-          `${API_URL}/api/webauthn/login-verify`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              credential,
-              challengeId: optData.challengeId,
-            }),
-          },
-        );
-
-        const verifyData = await parseJson(verifyRes);
-
-        if (!verifyRes.ok || !verifyData.token_hash) {
-          return { error: verifyData.error || "Passkey inválida." };
-        }
-
-        const { error } = await supabase.auth.verifyOtp({
-          token_hash: verifyData.token_hash,
-          type: "magiclink",
+        const result = await Passkey.authenticate({
+          optionsJson: JSON.stringify(nativeOptions),
         });
 
-        if (error) return { error: error.message };
-
-        return {};
-      } catch (error: unknown) {
-        const authError = error as AuthErrorLike;
-
-        if (authError?.name === "NotAllowedError") {
-          return { error: "Autenticação cancelada." };
+        credential = parseCredential(result?.credentialJson);
+      } else {
+        if (!isPasskeySupported()) {
+          return { error: "Chave de acesso não suportada neste dispositivo." };
         }
 
-        return {
-          error:
-            authError?.message ||
-            "Erro ao entrar com Chave de acesso.",
-        };
+        credential = await startAuthentication({
+          optionsJSON: optData.options,
+        });
       }
-    },
-    [parseJson],
-  );
+
+      if (!credential) {
+        return { error: "Autenticação cancelada." };
+      }
+
+      const verifyRes = await fetch(`${API_BASE}/api/webauthn/login-verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          credential,
+          challengeId: optData.challengeId,
+        }),
+      });
+
+      const verifyData = await parseJson(verifyRes);
+
+      if (!verifyRes.ok || !verifyData.token_hash) {
+        return { error: verifyData.error || "Passkey inválida." };
+      }
+
+      const { error } = await supabase.auth.verifyOtp({
+        token_hash: verifyData.token_hash,
+        type: "magiclink",
+      });
+
+      if (error) return { error: translateAuthError(error.message) };
+
+      return {};
+    } catch (error: unknown) {
+      const authError = error as AuthErrorLike;
+
+      if (authError?.name === "NotAllowedError") {
+        return { error: "Autenticação cancelada." };
+      }
+
+      return {
+        error: authError?.message || "Erro ao entrar com chave de acesso.",
+      };
+    }
+  }, [parseJson]);
 
   const registerPasskey = useCallback(
     async (friendlyName?: string): Promise<{ error?: string }> => {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
         const accessToken = sessionData.session?.access_token;
-
+        
         if (!accessToken) {
           return { error: "Faça login primeiro." };
         }
-
+        
         const optRes = await fetch("/api/webauthn/register-options", {
           method: "POST",
           headers: {
             Authorization: `Bearer ${accessToken}`,
           },
         });
-
+        
         const optData = await parseJson(optRes);
-
+        
         if (!optRes.ok) {
           return { error: optData.error || "Erro ao iniciar cadastro." };
         }
-
+        
         let credential: PasskeyCredential | null = null;
-
+        
+        if (!credential) {
+          return { error: "Cadastro de chave de acesso cancelado."};
+        }
+        
         if (Capacitor.isNativePlatform()) {
           const nativeOptions =
             optData.options.publicKey ?? optData.options;
@@ -469,7 +467,7 @@ useEffect(() => {
             optionsJson: JSON.stringify(nativeOptions),
           });
 
-          credential = JSON.parse(result.credentialJson);
+          credential = parseCredential(result?.credentialJson);
         } else {
           if (!isPasskeySupported()) {
             return {
