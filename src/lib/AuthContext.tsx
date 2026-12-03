@@ -33,6 +33,14 @@ function parseCredential(raw: unknown): PasskeyCredential | null {
     : (raw as PasskeyCredential);
 }
 
+interface AuthErrorLike {
+  name?: string;
+  message?: string;
+  code?: string;
+}
+
+const isCancelled = (e: AuthErrorLike | undefined) =>
+  e?.name === "NotAllowedError" || e?.code === "CANCELLED";
 
 interface PasskeyCredential {
   id?: string;
@@ -420,7 +428,7 @@ useEffect(() => {
     } catch (error: unknown) {
       const authError = error as AuthErrorLike;
 
-      if (authError?.name === "NotAllowedError") {
+      if (isCancelled(authError)) {
         return { error: "Autenticação cancelada." };
       }
 
@@ -503,7 +511,7 @@ useEffect(() => {
       } catch (error: unknown) {
         const authError = error as AuthErrorLike;
 
-        if (authError?.name === "NotAllowedError") {
+        if (isCancelled(authError)) {
           return { error: "Cadastro de chave de acesso cancelado." };
         }
 
