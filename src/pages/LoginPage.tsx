@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useAuth } from "@/lib/AuthContext";
 import { isPasskeySupported } from "@/lib/webauthn";
 
-
 export function LoginPage() {
   const { signIn, signUp, resetPassword, loading, signInWithPasskey } = useAuth();
   const [mode, setMode] = useState<"login" | "signup" | "forgot">("login");
@@ -12,12 +11,9 @@ export function LoginPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  //Opção de login com email + senha ou passkey
-  const [loginMethod, setLoginMethod] = useState<"email" | "passkey" | null>(
-    null,
-  )
+  // Login: null = escolha do método; "email" = formulário de e-mail e senha.
+  const [loginMethod, setLoginMethod] = useState<"email" | null>(null);
 
-  // Implementação do passkey
   const supportsPasskey = isPasskeySupported();
 
   const clearMessages = () => {
@@ -29,14 +25,10 @@ export function LoginPage() {
     if (!signInWithPasskey) return;
     clearMessages();
     setSubmitting(true);
-
-
     const { error: err } = await signInWithPasskey(email);
     if (err) setError(err);
     setSubmitting(false);
-  }
-
-
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,6 +87,7 @@ export function LoginPage() {
           "Conta criada! Verifique seu email para confirmar e depois faça login.",
         );
         setMode("login");
+        setLoginMethod(null);
         setPassword("");
         setName("");
       }
@@ -114,10 +107,20 @@ export function LoginPage() {
   const inputClass =
     "w-full py-3 px-4 bg-[var(--bg-primary)] border border-[rgba(201,165,90,0.12)] rounded-lg text-(--text-primary) outline-none transition-all focus:border-(--gold) focus:shadow-[0_0_0_3px_rgba(201,165,90,0.08)] placeholder:text-(--text-muted)";
 
+  const primaryButtonClass =
+    "w-full py-3.5 px-6 rounded-lg font-semibold text-lg text-[var(--bg-abyss)] bg-gradient-to-br from-(--gold-dark) to-(--gold) shadow-[0_2px_8px_rgba(0,0,0,0.5),0_0_12px_rgba(201,165,90,0.1)] hover:from-(--gold) hover:to-[var(--gold-bright)] hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0";
+
+  const showEmailField =
+    mode === "signup" ||
+    mode === "forgot" ||
+    (mode === "login" && loginMethod === "email");
+  const showPasswordField =
+    mode === "signup" || (mode === "login" && loginMethod === "email");
+  const showSubmit = mode !== "login" || loginMethod === "email";
+
   return (
     <div className="page flex items-center justify-center min-h-dvh px-5 py-10">
       <div className="flex flex-col items-center gap-4 max-w-[380px] w-full">
-        {/* Logo image */}
         <div className="anim-bounce mb-1">
           <img
             src="/images/rolezinho-roots.jpeg"
@@ -143,54 +146,27 @@ export function LoginPage() {
               : "Informe seu email para receber o link de redefinição"}
         </p>
 
-        {/* Form */}
         <form
           onSubmit={handleSubmit}
           className="w-full flex flex-col gap-3 anim-slideUp"
           style={{ animationDelay: "0.15s" }}
         >
           {mode === "signup" && (
-            <>
-              <input
-                className={inputClass}
-                type="text"
-                placeholder="Seu nome"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  clearMessages();
-                }}
-                autoComplete="name"
-                maxLength={40}
-              />
-
-              <input
-                className={inputClass}
-                type="email"
-                placeholder="Email"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  clearMessages();
-                }}
-                autoComplete="email"
-              />
-
-              <input
-                className={inputClass}
-                type="password"
-                placeholder="Senha (mínimo 6 caracteres)"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  clearMessages();
-                }}
-                autoComplete="new-password"
-              />
-            </>
+            <input
+              className={inputClass}
+              type="text"
+              placeholder="Seu nome"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                clearMessages();
+              }}
+              autoComplete="name"
+              maxLength={40}
+            />
           )}
 
-          {mode === "forgot" && (
+          {showEmailField && (
             <input
               className={inputClass}
               type="email"
@@ -203,19 +179,8 @@ export function LoginPage() {
               autoComplete="email"
             />
           )}
-          {/* REMOVER BLOCO APÓS CONFERÊNCIA DO NOVO MÉTODO DE LOGIN */}
-          {/* <input
-            className={inputClass}
-            type="email"
-            placeholder="Email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              clearMessages();
-            }}
-            autoComplete="email"
-          />
-          {mode !== "forgot" && (
+
+          {showPasswordField && (
             <input
               className={inputClass}
               type="password"
@@ -228,8 +193,8 @@ export function LoginPage() {
               autoComplete={
                 mode === "login" ? "current-password" : "new-password"
               }
-            /> 
-          )}*/}
+            />
+          )}
 
           {error && (
             <p className="text-sm text-center py-2 px-3 rounded-lg text-(--red) bg-[rgba(196,64,64,0.08)] border border-[rgba(196,64,64,0.15)]">
@@ -243,108 +208,46 @@ export function LoginPage() {
             </p>
           )}
 
-          {/* <button
-            type="submit"
-            disabled={submitting}
-            className="w-full py-3.5 px-6 rounded-lg font-semibold text-lg text-[var(--bg-abyss)] bg-gradient-to-br from-(--gold-dark) to-(--gold) shadow-[0_2px_8px_rgba(0,0,0,0.5),0_0_12px_rgba(201,165,90,0.1)] hover:from-(--gold) hover:to-[var(--gold-bright)] hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
-          >
-            {submitting
-              ? "Carregando..."
-              : mode === "login"
-                ? "Entrar"
-                : mode === "signup"
-                  ? "Criar conta"
-                  : "Enviar link"}
-          </button> */}
-          {/* <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-3.5 px-6 rounded-lg font-semibold text-lg text-[var(--bg-abyss)] bg-gradient-to-br from-(--gold-dark) to-(--gold) shadow-[0_2px_8px_rgba(0,0,0,0.5),0_0_12px_rgba(201,165,90,0.1)] hover:from-(--gold) hover:to-[var(--gold-bright)] hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
-              >
-                {submitting ? "Carregando..." : "Criar conta"}
-              </button> */}
-          {/* </> */}
-          {/* )} */}
-
           {mode === "login" && loginMethod === null && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginMethod("email");
-                  clearMessages();
-                }}
-                className="w-full py-3.5 px-6 rounded-lg font-semibold text-lg text-[var(--bg-abyss)] bg-gradient-to-br from-(--gold-dark) to-(--gold) shadow-[0_2px_8px_rgba(0,0,0,0.5),0_0_12px_rgba(201,165,90,0.1)] hover:from-(--gold) hover:to-[var(--gold-bright)] hover:-translate-y-0.5 transition-all"
-              >
-                Entrar com e-mail e senha
-              </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLoginMethod("email");
+                clearMessages();
+              }}
+              className={primaryButtonClass}
+            >
+              Entrar com e-mail e senha
+            </button>
+          )}
 
-              {/* {supportsPasskey && signInWithPasskey && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginMethod("passkey");
-                    clearMessages();
-                  }}
-                  className="w-full py-3.5 px-6 rounded-lg font-semibold text-lg text-(--gold) bg-transparent border border-[rgba(201,165,90,0.25)] hover:bg-[rgba(201,165,90,0.08)] transition-all"
-                >
-                  Entrar com chave de acesso
-                </button>
-              )} */}
-            </>
+          {showSubmit && (
+            <button
+              type="submit"
+              disabled={submitting}
+              className={primaryButtonClass}
+            >
+              {submitting
+                ? "Carregando..."
+                : mode === "login"
+                  ? "Entrar"
+                  : mode === "signup"
+                    ? "Criar conta"
+                    : "Enviar link"}
+            </button>
           )}
 
           {mode === "login" && loginMethod === "email" && (
-            <>
-              <input
-                className={inputClass}
-                type="email"
-                placeholder="Email"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  clearMessages();
-                }}
-                autoComplete="email"
-              />
-
-              <input
-                className={inputClass}
-                type="password"
-                placeholder="Senha"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  clearMessages();
-                }}
-                autoComplete="current-password"
-              />
-
-              {error && (
-                <p className="text-sm text-center py-2 px-3 rounded-lg text-(--red) bg-[rgba(196,64,64,0.08)] border border-[rgba(196,64,64,0.15)]">
-                  {error}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-3.5 px-6 rounded-lg font-semibold text-lg text-[var(--bg-abyss)] bg-gradient-to-br from-(--gold-dark) to-(--gold) shadow-[0_2px_8px_rgba(0,0,0,0.5),0_0_12px_rgba(201,165,90,0.1)] hover:from-(--gold) hover:to-[var(--gold-bright)] hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
-              >
-                {submitting ? "Carregando..." : "Entrar"}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginMethod(null);
-                  clearMessages();
-                }}
-                className="text-sm text-(--gold-dark) hover:text-(--gold) transition-colors p-2"
-              >
-                ← Voltar
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => {
+                setLoginMethod(null);
+                clearMessages();
+              }}
+              className="text-sm text-(--gold-dark) hover:text-(--gold) transition-colors p-2"
+            >
+              ← Voltar
+            </button>
           )}
 
           {mode === "login" &&
@@ -368,6 +271,7 @@ export function LoginPage() {
             className="text-sm text-(--text-muted) hover:text-(--gold) transition-colors p-1 -mt-2 anim-fade"
             onClick={() => {
               setMode("forgot");
+              setLoginMethod(null);
               setPassword("");
               clearMessages();
             }}
@@ -376,11 +280,11 @@ export function LoginPage() {
           </button>
         )}
 
-        {/* Toggle */}
         <button
           className="text-sm text-(--gold-dark) hover:text-(--gold) transition-colors p-2 anim-fade"
           onClick={() => {
             setMode(mode === "login" ? "signup" : "login");
+            setLoginMethod(null);
             clearMessages();
           }}
           style={{ animationDelay: "0.2s" }}

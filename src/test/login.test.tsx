@@ -16,12 +16,19 @@ const fill = async (email: string, senha: string, nome?: string) => {
     target: { value: senha },
   });
 };
+
+const openEmailLogin = async () =>
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Entrar com e-mail e senha" }),
+  );
+
 const submit = (label: string) =>
   fireEvent.click(screen.getByRole("button", { name: label }));
 
 describe("LoginPage — interações", () => {
   it("exige e-mail e senha", async () => {
     renderWithProviders(<LoginPage />);
+    await openEmailLogin();
     await screen.findByPlaceholderText("Email");
     submit("Entrar");
     expect(await screen.findByText("Preencha todos os campos")).toBeInTheDocument();
@@ -30,6 +37,7 @@ describe("LoginPage — interações", () => {
 
   it("rejeita senha curta", async () => {
     renderWithProviders(<LoginPage />);
+    await openEmailLogin();
     await fill("a@b.com", "123");
     submit("Entrar");
     expect(
@@ -39,6 +47,7 @@ describe("LoginPage — interações", () => {
 
   it("faz login com e-mail normalizado", async () => {
     renderWithProviders(<LoginPage />);
+    await openEmailLogin();
     await fill("  Fulano@Test.com ", "segredo1");
     submit("Entrar");
     await waitFor(() =>
@@ -54,6 +63,7 @@ describe("LoginPage — interações", () => {
       error: { message: "Invalid login credentials" },
     } as never);
     renderWithProviders(<LoginPage />);
+    await openEmailLogin();
     await fill("a@b.com", "segredo1");
     submit("Entrar");
     expect(await screen.findByText("Email ou senha incorretos")).toBeInTheDocument();
@@ -70,18 +80,20 @@ describe("LoginPage — interações", () => {
   });
 
   it("cria conta e volta para o login com aviso de confirmação", async () => {
-    renderWithProviders(<LoginPage />);
-    fireEvent.click(await screen.findByText("Não tem conta? Criar agora"));
-    await fill("novo@test.com", "segredo1", "Maria Souza");
-    submit("Criar conta");
-    expect(await screen.findByText(/Conta criada!/)).toBeInTheDocument();
-    expect(supabaseMock.auth.signUp).toHaveBeenCalledWith(
-      expect.objectContaining({
-        email: "novo@test.com",
-        options: { data: { full_name: "Maria Souza", display_name: "Maria Souza" } },
-      }),
-    );
-    expect(screen.getByRole("button", { name: "Entrar" })).toBeInTheDocument();
+  renderWithProviders(<LoginPage />);
+  fireEvent.click(await screen.findByText("Não tem conta? Criar agora"));
+  await fill("novo@test.com", "segredo1", "Maria Souza");
+  submit("Criar conta");
+  expect(await screen.findByText(/Conta criada!/)).toBeInTheDocument();
+  expect(supabaseMock.auth.signUp).toHaveBeenCalledWith(
+    expect.objectContaining({
+      email: "novo@test.com",
+      options: { data: { full_name: "Maria Souza", display_name: "Maria Souza" } },
+    }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Entrar com e-mail e senha" }),
+  ).toBeInTheDocument();
   });
 });
 
@@ -92,9 +104,10 @@ describe("LoginPage — esqueci minha senha", () => {
   });
 
   const openForgot = async () => {
-    renderWithProviders(<LoginPage />);
-    fireEvent.click(await screen.findByText("Esqueci minha senha"));
-  };
+  renderWithProviders(<LoginPage />);
+  fireEvent.click(await screen.findByText("Esqueci minha senha"));
+  expect(screen.getByRole("button", { name: "Enviar link" })).toBeInTheDocument();
+};
 
   it("o link só aparece no modo login e troca o formulário (sem campo de senha)", async () => {
     await openForgot();
@@ -102,7 +115,9 @@ describe("LoginPage — esqueci minha senha", () => {
     expect(screen.queryByPlaceholderText("Senha (mínimo 6 caracteres)")).not.toBeInTheDocument();
     expect(screen.queryByText("Esqueci minha senha")).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("Voltar para o login"));
-    expect(screen.getByRole("button", { name: "Entrar" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Entrar com e-mail e senha" }),
+    ).toBeInTheDocument();
   });
 
   it("exige o e-mail", async () => {
@@ -132,5 +147,38 @@ describe("LoginPage — esqueci minha senha", () => {
     fireEvent.change(screen.getByPlaceholderText("Email"), { target: { value: "a@b.com" } });
     submit("Enviar link");
     expect(await screen.findByText("Aguarde antes de tentar novamente")).toBeInTheDocument();
+  });
+
+  it("no login, o formulário de senha só aparece depois do clique", async () => {
+  renderWithProviders(<LoginPage />);
+  await screen.findByRole("button", { name: "Entrar com e-mail e senha" });
+  expect(screen.queryByPlaceholderText("Email")).not.toBeInTheDocument();
+  expect(
+    screen.queryByPlaceholderText("Senha (mínimo 6 caracteres)"),
+  ).not.toBeInTheDocument();
+  await openEmailLogin();
+  expect(await screen.findByPlaceholderText("Email")).toBeInTheDocument();
+  expect(
+    screen.getByPlaceholderText("Senha (mínimo 6 caracteres)"),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Entrar" })).toBeInTheDocument();
+  });
+
+  it("← Voltar fecha o formulário de e-mail e senha", async () => {
+    renderWithProviders(<LoginPage />);
+    await openEmailLogin();
+    fireEvent.click(await screen.findByRole("button", { name: "← Voltar" }));
+    expect(screen.queryByPlaceholderText("Email")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Entrar com e-mail e senha" }),
+    ).toBeInTheDocument();
+  });
+
+  it("o erro de login aparece uma única vez", async () => {
+    renderWithProviders(<LoginPage />);
+    await openEmailLogin();
+    await screen.findByPlaceholderText("Email");
+    submit("Entrar");
+    expect(await screen.findAllByText("Preencha todos os campos")).toHaveLength(1);
   });
 });
