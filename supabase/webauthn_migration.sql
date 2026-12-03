@@ -22,9 +22,6 @@ CREATE POLICY "User can view own passkeys"
     USING (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "Users can delete own passkeys" ON public.user_passkeys;
-CREATE POLICY "Users can delete own passkeys"
-    ON public.user_passkeys FOR DELETE
-    USING (auth.uid() = user_id);
 
 -- Webauthn Challenges (lado-servidor)
     CREATE TABLE IF NOT EXISTS public.webauthn_challenges (

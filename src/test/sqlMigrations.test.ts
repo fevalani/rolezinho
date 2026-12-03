@@ -271,3 +271,28 @@ describe("awards_migration.sql", () => {
     expect(code).toMatch(/"awards_delete_own_or_admin"[\s\S]*?public\.is_app_admin\(\)/);
   });
 });
+
+describe("webauthn_migration.sql", () => {
+  const s = sql("webauthn_migration.sql");
+  const code = s.replace(/--.*$/gm, ""); // ignora comentários
+
+  it("não existe policy de DELETE nem ALL para o cliente em user_passkeys (a remoção é só pelo servidor)", () => {
+    expect(code).not.toMatch(
+      /create policy\s+"[^"]*"\s+on public\.user_passkeys\s+for\s+(delete|all)\b/i,
+    );
+  });
+
+  it("derruba a policy antiga de DELETE, para quem já aplicou a versão anterior", () => {
+    expect(code).toMatch(
+      /drop policy if exists "Users can delete own passkeys" on public\.user_passkeys/i,
+    );
+  });
+
+  it("a RLS fica ligada nas tabelas de passkey e de challenge", () => {
+    for (const t of ["user_passkeys", "webauthn_challenges"]) {
+      expect(code).toMatch(
+        new RegExp(`alter table (if exists )?public\\.${t}\\s+enable row level security`, "i"),
+      );
+    }
+  });
+});
