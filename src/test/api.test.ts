@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 
 // ── mock do Supabase usado pelo notion-proxy ─────────────────────
 const sb = {
@@ -7,14 +7,26 @@ const sb = {
   conn: { access_token: "secret_tok" } as { access_token: string } | null,
   upsertError: null as { message: string } | null,
   upserts: [] as unknown[],
+  deleteError: null as { message: string } | null,
+  deletes: [] as [string, unknown][],
+  tables: [] as string[],
 };
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
     auth: { getUser: async () => ({ data: { user: sb.user } }) },
-    from: () => {
+    from: (table: string) => {
+      sb.tables.push(table);
+      const del: any = {
+        eq: (col: string, val: unknown) => {
+          sb.deletes.push([col, val]);
+          return del;
+        },
+        then: (resolve: (v: unknown) => unknown) => resolve({ error: sb.deleteError }),
+      };
       const chain: any = {
         select: () => chain,
         eq: () => chain,
+        delete: () => del,
         maybeSingle: async () => ({ data: sb.conn }),
         upsert: async (row: unknown) => {
           sb.upserts.push(row);
@@ -31,6 +43,7 @@ import sportsdb from "../../api/sportsdb-proxy";
 import lance from "../../api/lance-proxy";
 import notion from "../../api/notion-proxy";
 import { GET as ogAgenda } from "../../api/og-agenda";
+import removePasskey from "../../api/webauthn/remove-passkey"
 
 function mockRes() {
   const res: any = { statusCode: 200, body: undefined, headers: {} as Record<string, string> };
@@ -60,6 +73,9 @@ beforeEach(() => {
   sb.conn = { access_token: "secret_tok" };
   sb.upsertError = null;
   sb.upserts = [];
+  sb.deleteError = null;
+  sb.deletes = [];
+  sb.tables = [];
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -279,5 +295,88 @@ describe("api/notion-proxy", () => {
   it("sync_page exige notionId e runId", async () => {
     const res = await call({ action: "sync_page", tableId: "t1" });
     expect(res.statusCode).toBe(400);
+  });
+});
+
+describe("api/webauthn/remove-passkey", () => {
+  beforeAll(() => {
+    process.env.SUPABASE_URL ??= "http://localhost:54321";
+    process.env.SUPABASE_SERVICE_ROLE_KEY ??= "service-key-teste";
+  });
+
+  let errSpy: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => errSpy.mockRestore());
+
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+
+    const jwt = (amr?: unknown) => `${b64({ alg: "HS256" })}.${b64({ amr })}.sig`;
+  const nowS = () => Math.floor(Date.now() / 1000);
+  const recent = () => jwt([{ method: "password", timestamp: nowS() - 10 }]);
+
+  const call = async (
+    body: any = { id: "pk1" },
+    token: string | null = recent(),
+    method = "POST",
+  ) => {
+    const res = mockRes();
+    const headers = token === null ? {} : { authorization: `Bearer ${token}` };
+    await removePasskey({ method, headers, body } as any, res);
+    return res;
+  };
+
+  it("só aceita POST", async () => {
+    expect((await call({}, recent(), "GET")).statusCode).toBe(405);
+  });
+  it("sem token responde 401", async () => {
+    expect((await call({ id: "pk1" }, null)).statusCode).toBe(401);
+    expect(sb.deletes).toHaveLength(0);
+  });
+  it("sessão inválida responde 401", async () => {
+    sb.user = null;
+    expect((await call()).statusCode).toBe(401);
+    expect(sb.deletes).toHaveLength(0);
+  });
+  it.each([
+    ["sem amr", jwt()],
+    ["amr de outro método", jwt([{ method: "otp", timestamp: nowS() }])],
+    ["senha antiga (10 min)", jwt([{ method: "password", timestamp: nowS() - 600 }])],
+    ["amr sem timestamp", jwt([{ method: "password" }])],
+    ["token malformado", "abc"],
+  ])("%s responde 403 e não apaga nada", async (_n, token) => {
+    const res = await call({ id: "pk1" }, token);
+    expect(res.statusCode).toBe(403);
+    expect(sb.deletes).toHaveLength(0);
+  });
+  it.each([{}, { id: "" }, { id: 123 }, { id: ["a"] }, null])(
+    "id inválido (%j) responde 400",
+    async (body) => {
+      const res = await call(body);
+      expect(res.statusCode).toBe(400);
+      expect(sb.deletes).toHaveLength(0);
+    },
+  );
+  it("remove só a chave do id, filtrando pelo usuário do token", async () => {
+    const res = await call({ id: "pk1" });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ removed: true });
+    expect(sb.tables).toContain("user_passkeys");
+    expect(sb.deletes).toEqual([
+      ["user_id", "u1"],
+      ["id", "pk1"],
+    ]);
+  });
+  it("ignora user_id enviado no body", async () => {
+    await call({ id: "pk1", user_id: "outro" });
+    expect(sb.deletes).toContainEqual(["user_id", "u1"]);
+    expect(sb.deletes).not.toContainEqual(["user_id", "outro"]);
+  });
+  it("erro do banco vira 500 sem vazar a mensagem", async () => {
+    sb.deleteError = { message: "detalhe interno do banco" };
+    const res = await call();
+    expect(res.statusCode).toBe(500);
+    expect(JSON.stringify(res.body)).not.toContain("interno");
   });
 });
