@@ -12,6 +12,7 @@ import {
   scoreGuessCounts,
   word500PointsFor,
   buildWord500ShareText,
+  computeEliminatedLetters,
 } from "./word500Logic";
 import {
   getWord500TodayGame,
@@ -250,8 +251,8 @@ function RulesLegend() {
         Toque numa letra de uma tentativa já enviada pra marcar sua própria
         dedução: cicla entre neutro → 🟩 → 🟨 → 🟥. É só um lembrete visual seu,
         o jogo não confirma nem corrige essas marcações — mas assim que você
-        marcar alguma ocorrência de vermelho, aquela letra fica cinza no teclado
-        também.
+        marcar uma letra de vermelho, ela fica cinza no teclado — a não ser que
+        outra ocorrência da mesma letra esteja marcada de verde ou amarelo.
       </p>
     </div>
   );
@@ -404,16 +405,12 @@ export function Word500Game() {
   // O teclado só cinza uma letra quando o PRÓPRIO jogador marca alguma
   // ocorrência dela de vermelho no tabuleiro — nunca automaticamente (o jogo
   // não revela elimination, só as contagens G/Y/R por linha).
-  const eliminated = useMemo(() => {
-    const set = new Set<string>();
-    for (const [key, mark] of Object.entries(marks)) {
-      if (mark !== "red") continue;
-      const [row, col] = key.split("-").map(Number);
-      const letter = guesses[row]?.[col];
-      if (letter) set.add(letter);
-    }
-    return set;
-  }, [marks, guesses]);
+  const eliminated = useMemo(
+    () => computeEliminatedLetters(marks, guesses),
+    [marks, guesses],
+  );
+
+  const clearMarks = useCallback(() => setMarks({}), []);
 
   const loadLeaderboard = useCallback(async () => {
     const lb = await getWord500DailyLeaderboard(gameDate);
@@ -789,6 +786,16 @@ export function Word500Game() {
           onCellClick={handleCellClick}
           onMarkCell={cycleMark}
         />
+
+        {status === "playing" && Object.keys(marks).length > 0 && (
+          <button
+            type="button"
+            onClick={clearMarks}
+            className="self-center text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+          >
+            🧹 Limpar marcações
+          </button>
+        )}
 
         {status === "playing" ? (
           <Keyboard

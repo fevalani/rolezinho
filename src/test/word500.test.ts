@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   scoreGuessCounts,
+  computeEliminatedLetters,
   word500PointsFor,
   getWord500WordOfDay,
   buildWord500ShareText,
@@ -83,5 +84,19 @@ describe("buildWord500ShareText", () => {
     expect(text).toContain(`2/${WORD500_MAX_ATTEMPTS}`);
     expect(text).toContain("🟩");
     expect(text).not.toContain(answer);
+  });
+});
+
+describe("computeEliminatedLetters", () => {
+  const guesses = ["CASAS", "ROSAS"];
+  it("cinza a letra marcada de vermelho", () => {
+    expect([...computeEliminatedLetters({ "0-0": "red" }, guesses)]).toEqual(["C"]);
+  });
+  it("mantém a letra se outra ocorrência é verde ou amarela", () => {
+    expect(computeEliminatedLetters({ "0-1": "red", "1-3": "green" }, guesses).size).toBe(0);
+    expect(computeEliminatedLetters({ "0-1": "red", "0-3": "yellow" }, guesses).size).toBe(0);
+  });
+  it("sem marcações, nada eliminado", () => {
+    expect(computeEliminatedLetters({}, guesses).size).toBe(0);
   });
 });

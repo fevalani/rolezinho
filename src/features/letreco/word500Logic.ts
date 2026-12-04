@@ -158,3 +158,26 @@ export function buildWord500ShareText(
     .join("\n");
   return `${header}\n${grid}`;
 }
+
+/**
+ * Letras que ficam cinza no teclado: as que o jogador marcou de vermelho
+ * em alguma célula E que não têm nenhuma outra ocorrência marcada de verde
+ * ou amarelo (a mesma letra pode estar na palavra e também fora dela, com
+ * repetições). `marks` é indexado por "linha-coluna".
+ */
+export function computeEliminatedLetters(
+  marks: Record<string, "green" | "yellow" | "red">,
+  guesses: string[],
+): Set<string> {
+  const red = new Set<string>();
+  const kept = new Set<string>();
+  for (const [key, mark] of Object.entries(marks)) {
+    const [row, col] = key.split("-").map(Number);
+    const letter = guesses[row]?.[col];
+    if (!letter) continue;
+    if (mark === "red") red.add(letter);
+    else kept.add(letter);
+  }
+  for (const l of kept) red.delete(l);
+  return red;
+}

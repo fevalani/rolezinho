@@ -51,6 +51,18 @@ describe("Word500Game", () => {
     });
   });
 
+  it("botão limpa todas as marcações de uma vez", async () => {
+    await ready();
+    const answer = getWord500WordOfDay();
+    type(WORD_LIST.find((w) => w !== answer)!);
+    enter();
+    await waitFor(() => expect(savedRows("word500_games")).toHaveLength(1));
+    expect(screen.queryByText(/Limpar marcações/)).toBeNull();
+    fireEvent.click(document.querySelector(".letreco-flip")!);
+    fireEvent.click(await screen.findByText(/Limpar marcações/));
+    expect(screen.queryByText(/Limpar marcações/)).toBeNull();
+  });
+
   it("acertar a palavra grava vitória com os pontos da tentativa", async () => {
     await ready();
     type(getWord500WordOfDay());
