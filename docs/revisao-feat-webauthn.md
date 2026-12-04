@@ -1,7 +1,22 @@
-# `feat-webauthn`: o que fazer
+# `feat-webauthn`: estado atual e guia de revisão
 
-Seguir na ordem. Linhas referentes ao código do commit `85761bc`.
-**Não fazer merge nem `deploy:web` antes do passo 7.**
+Atualizado em 04/12/2026. Branch `feat-webauthn` em `5e36c04`, sincronizada com a `origin/main` (inclui `v0.0.109`).
+Substitui o roteiro anterior (que apontava o commit `85761bc`): os passos 1 a 6 já foram aplicados; o histórico foi
+reescrito por rebase, então os hashes antigos não existem mais. Números de linha citados no roteiro antigo mudaram.
+
+**Não fazer merge nem `deploy:web` antes de fechar a seção "Pendências antes de publicar".**
+
+Legenda: `[x]` feito (há commit ou teste que comprova) · `[ ]` pendente · `[?]` o autor precisa conferir no código antes.
+
+## Resumo para o revisor
+
+- Passkey (WebAuthn) no site e no APK (plugin Credential Manager), liberado a todas as contas, várias chaves por conta.
+- Login sem e-mail (credencial descoberta no aparelho); o desafio é de uso único e consumido de forma atômica.
+- Remoção de chave por `id`, exigindo senha confirmada há menos de 5 minutos (claim `amr` do JWT).
+- Origens aceitas: a do site, a do APK de release (`android:apk-key-hash:0K3sR5NVfnJdvcaaKTpSazRfa9cqxnybQV4uv0QEmBo`,
+  certificado `D0:AD:…:98:1A`) e as extras por ambiente (`WEBAUTHN_EXTRA_ORIGINS`).
+- Migration aplicada no Supabase de produção (04/12/2026).
+- Plugin Android testado em aparelho com o APK de debug.
 
 ## Regras
 
@@ -9,7 +24,6 @@ Seguir na ordem. Linhas referentes ao código do commit `85761bc`.
 
 1. Toda mudança vem com teste em `src/test/`. Bug corrigido ganha um teste que falhava antes.
 2. Antes de concluir, tudo verde: `npm test`, `npx tsc -b`, `npm run typecheck:test`, `npx eslint <arquivos alterados>`.
-   Teste antigo que falha indica mudança errada, salvo mudança de comportamento intencional, explicada no teste.
 3. Módulo em `src/features/<módulo>/`: tela, `<nome>Service.ts` (único que fala com o Supabase), `<nome>Types.ts`,
    `<nome>Logic.ts` (regra pura).
 4. Tela não chama o Supabase direto.
@@ -46,149 +60,40 @@ Seguir na ordem. Linhas referentes ao código do commit `85761bc`.
 - **Passkey (WebAuthn)**, com o plugin nativo no APK. Não guarda senha e serve ao site também.
 - **Liberado para todas as contas** (login, convite e Perfil), com testes antes de publicar.
 - **Várias chaves por conta**, listadas e removidas por aparelho, sem custo.
-- A rota de login usa a service role para emitir sessão: **o passo 3 é obrigatório**.
+- A rota de login usa a service role para emitir sessão: a seção 3 é obrigatória.
+
+## Decisão ainda aberta
+
+- [ ] **Contas sem senha.** A remoção exige senha recente; quem criou a conta só com passkey não tem senha. Opções:
+  confirmação por OTP no e-mail (consome o limite de e-mails do Supabase) ou bloquear a remoção da **última** chave até
+  a conta ter outra forma de entrar. A segunda não usa e-mail. Decidir e cobrir com teste em `remove-passkey`.
 
 ## 1. Tirar o que é ambiente local
 
-- [ ] Rodar:
+- [x] Concluído: arquivos de ambiente local revertidos para a versão da `main` (`capacitor.config.ts`,
+  `android/gradle.properties`, `vite.config.ts`, `package.json` e lockfile, `LoginPage.tsx`), arquivos indevidos
+  removidos (`build-error.txt`, XML de ícone, `WebAuthnWebViewConfig.java`), `androidx.webkit:webkit` fora do
+  `build.gradle` e `engines.node` em `>=22`. Dependências do passkey fixadas (`aabc2ad`).
+- Dica local: fixar o Java em `%USERPROFILE%\.gradle\gradle.properties` (o build exige JDK 21) e usar `npx vercel dev`
+  para servir `/api`.
 
-```bash
-git fetch origin
-git checkout origin/main -- capacitor.config.ts android/gradle.properties vite.config.ts \
-  package.json package-lock.json src/pages/LoginPage.tsx
-git rm build-error.txt \
-  android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml \
-  android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml \
-  android/app/src/main/java/com/taverna/amigos/WebAuthnWebViewConfig.java
-npm ci
-npm install @simplewebauthn/browser@^14.0.0 @simplewebauthn/server@^14.1.0
-```
+## 2. Bugs corrigidos
 
-| Arquivo | Motivo |
-| --- | --- |
-| `capacitor.config.ts` | OTA desligado; `fetch("/api/...")` não chega ao servidor |
-| `gradle.properties` | Caminho de Java do Windows quebra o build em outra máquina |
-| `vite.config.ts` | Domínio ngrok fixo e proxy para um servidor que não está no repositório |
-| `package.json` e lockfile | 262 pacotes atualizados sem relação com a tarefa; o `supabase-js` novo quebra o `tsc` |
-| `LoginPage.tsx` | Cadastro e recuperação de senha ficaram sem botão (volta no passo 2) |
-| XML de ícone | Removidos de propósito no rebrand (`d94e39d`) |
-| `WebAuthnWebViewConfig.java` | Sem uso |
-
-- [ ] Em `android/app/build.gradle`, remover a linha `androidx.webkit:webkit` (só servia ao arquivo apagado).
-- [ ] Em `package.json`, mudar `engines.node` para `>=22` (exigência do `@simplewebauthn/server` 14).
-- [ ] Para fixar o Java na sua máquina, usar `%USERPROFILE%\.gradle\gradle.properties`.
-- [ ] Para servir `/api` localmente, usar `npx vercel dev` (dispensa `express`, `dotenv` e `server/api.ts`).
-
-## 2. Corrigir os bugs
-
-### 2.1 Linha que quebra o `tsc`
-
-- [ ] [AuthContext.tsx:376-381](../src/lib/AuthContext.tsx#L376-L381): trocar essas linhas (de `const rawCredential`
-  até a segunda atribuição de `credential`) por:
-
-```ts
-credential = JSON.parse(result.credentialJson);
-```
-
-### 2.2 URL do ngrok
-
-- [ ] [AuthContext.tsx:339](../src/lib/AuthContext.tsx#L339): apagar `API_URL` e usar `/api/webauthn/login-options` e
-  `/api/webauthn/login-verify`.
-
-Motivo: em produção o login passaria por um túnel pessoal, com a credencial e o token de sessão.
-
-### 2.3 Botão de chave de acesso no login
-
-- [ ] Aplicar sobre o `LoginPage.tsx` da `main`:
-
-```diff
- import { useAuth } from "@/lib/AuthContext";
-+import { isPasskeySupported } from "@/lib/webauthn";
-
- export function LoginPage() {
--  const { signIn, signUp, resetPassword, loading } = useAuth();
-+  const { signIn, signUp, resetPassword, loading, signInWithPasskey } = useAuth();
-
-@@ depois de clearMessages
-+  const handlePasskeyLogin = async () => {
-+    if (!signInWithPasskey) return;
-+    clearMessages();
-+    setSubmitting(true);
-+    const { error: err } = await signInWithPasskey();
-+    if (err) setError(err);
-+    setSubmitting(false);
-+  };
-+
-   const handleSubmit = async (e: React.FormEvent) => {
-
-@@ depois de </form>
-+        {mode === "login" && signInWithPasskey && isPasskeySupported() && (
-+          <button
-+            type="button"
-+            onClick={handlePasskeyLogin}
-+            disabled={submitting}
-+            className="w-full py-3.5 px-6 rounded-lg font-semibold text-lg text-(--gold) bg-transparent border border-[rgba(201,165,90,0.25)] hover:bg-[rgba(201,165,90,0.08)] transition-all disabled:opacity-50"
-+          >
-+            Entrar com chave de acesso
-+          </button>
-+        )}
-+
-         {mode === "login" && (
-```
-
-### 2.4 APK antigo sem o plugin
-
-- [ ] Em [webauthn.ts](../src/lib/webauthn.ts), em `isPasskeySupported`:
-
-```ts
-if (Capacitor.isNativePlatform()) return Capacitor.isPluginAvailable("Passkey");
-```
-
-Motivo: hoje todo app nativo é tratado como compatível, e o OTA entrega a tela nova a quem não tem o plugin.
-
-### 2.5 Cadastro no Android
-
-- [ ] Em [PasskeyPlugin.java](../android/app/src/main/java/com/taverna/amigos/PasskeyPlugin.java#L119), no método
-  `register`, apagar a montagem manual (de `JSONObject options` até o fim de `androidOptions`) e usar:
-
-```java
-CreatePublicKeyCredentialRequest request =
-    new CreatePublicKeyCredentialRequest(optionsJson);
-```
-
-- [ ] Remover `import org.json.JSONArray`.
-
-Motivo: o código lê `userId` e `userName`, que não existem (a biblioteca envia `user.id` e `user.name`). Todo cadastro
-no app é rejeitado.
-
-### 2.6 Origem Android
-
-- [ ] Em [_shared.ts](../api/webauthn/_shared.ts#L7), trocar `androidOrigin` e `expectedOrigins` por:
-
-```ts
-// certificado D0:AD:…:98:1A, que assina o APK distribuído
-const releaseAndroidOrigin =
-  "android:apk-key-hash:0K3sR5NVfnJdvcaaKTpSazRfa9cqxnybQV4uv0QEmBo";
-const extraOrigins = (process.env.WEBAUTHN_EXTRA_ORIGINS ?? "")
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
-export const expectedOrigins = [origin, releaseAndroidOrigin, ...extraOrigins];
-```
-
-- [ ] Usar `expectedOrigins` também em [register-verify.ts:44](../api/webauthn/register-verify.ts#L44).
-
-Motivo: a origem atual é de outro certificado, e o cadastro só aceita a origem web.
-
-### 2.7 Verificação do usuário
-
-- [ ] Trocar `userVerification: "preferred"` por `"required"` em `login-options.ts` e `register-options.ts`.
-
-Motivo: a verificação já exige por padrão; aparelho sem PIN ou biometria falharia no último passo.
-
-### 2.8 `assetlinks.json`
-
-- [ ] Substituir o conteúdo de [assetlinks.json](../public/.well-known/assetlinks.json) por:
+- [x] 2.1 `JSON.parse` duplicado da credencial nativa (`1bd5acd`).
+- [?] 2.2 URL da API relativa (`/api/webauthn/...`), sem túnel de ngrok no código publicado. Conferir
+  `grep -rn "ngrok" src api` sem resultados.
+- [x] 2.3 Botão "Entrar com chave de acesso" no login e botão de envio restaurado (`13fbb8d`).
+- [x] 2.4 Passkey só é considerada suportada no app se o plugin `Passkey` estiver registrado (`dfc3a6d`), para o OTA
+  não mostrar a tela nova a APKs antigos.
+- [x] 2.5 Plugin Android repassa as opções do servidor ao Credential Manager, trata cancelamento e não vaza erro
+  interno (`036a51d`, no histórico atual `a23b063`). Testado em aparelho.
+- [x] 2.6 Origem de release e origens extras por ambiente (`5b70d80`).
+- [?] Conferir em `api/webauthn/_shared.ts` que `releaseAndroidOrigin` usa o hash
+  `0K3sR5NVfnJdvcaaKTpSazRfa9cqxnybQV4uv0QEmBo` (e não um marcador) e que `register-verify.ts` usa `expectedOrigins`.
+- [?] 2.7 `userVerification: "required"` em `login-options.ts` e `register-options.ts`.
+- [?] 2.8 `assetlinks.json`: a versão da branch tem quatro blocos (inclui `get_all_credential_manifest` e
+  `save_creds`). O exemplo oficial do Android usa **um** bloco com as duas relações abaixo. Simplificar e remover as
+  relações que não se aplicam:
 
 ```json
 [
@@ -208,183 +113,91 @@ Motivo: a verificação já exige por padrão; aparelho sem PIN ou biometria fal
 ]
 ```
 
-Motivo: são as relações do [exemplo oficial](https://developer.android.com/identity/credential-manager/prerequisites).
+  O arquivo precisa responder `200` com `Content-Type: application/json`, sem redirecionamento. Em 04/12/2026 a
+  produção ainda serve a versão **antiga** (um bloco só com `handle_all_urls`); a nova só chega depois do merge e do
+  deploy. O `vercel.json` não precisa mudar: a Vercel serve o arquivo real antes de aplicar o rewrite genérico e o
+  bloco de `headers` não altera o `Content-Type`.
 
-## 3. Segurança (obrigatório)
+## 3. Segurança
 
-### 3.1 Desafio de uso único
-
-- [ ] Em `login-verify.ts` e `register-verify.ts`, trocar a leitura seguida de `delete` por uma operação:
-
-```ts
-const { data: challengeRow } = await supabaseAdmin
-  .from("webauthn_challenges")
-  .delete()
-  .eq("id", challengeId)
-  .is("user_id", null) // no cadastro: .eq("user_id", user.id)
-  .gt("expires_at", new Date().toISOString())
-  .select("challenge")
-  .maybeSingle();
-```
-
-Motivo: evita reuso simultâneo e impede usar no login um desafio de cadastro.
-
-### 3.2 `login-options`
-
-- [ ] Remover o parâmetro `email`, o `allowCredentials` e o `email` de `signInWithPasskey`.
-- [ ] Nas duas rotas de opções, apagar os vencidos antes de inserir:
-
-```ts
-await supabaseAdmin
-  .from("webauthn_challenges")
-  .delete()
-  .lt("expires_at", new Date().toISOString());
-```
-
-Motivo: a rota pública revela se um e-mail tem chave e a tabela só cresce.
-
-### 3.3 Remoção de chave
-
-Troca o código por e-mail por confirmação de senha.
-
-- [ ] Cliente: `signInWithPassword` com a senha digitada e, em seguida, chamar a rota com o token novo.
-- [ ] [remove-passkey.ts](../api/webauthn/remove-passkey.ts): exigir senha confirmada há menos de 5 minutos e remover
-  só a chave pedida.
-
-```ts
-// depois de getAuthenticatedUser, que já validou o token
-const token = req.headers.authorization!.slice(7);
-const payload = JSON.parse(
-  Buffer.from(token.split(".")[1], "base64url").toString(),
-) as { amr?: { method: string; timestamp: number }[] };
-const recent = (payload.amr ?? []).some(
-  (m) => m.method === "password" && Date.now() / 1000 - m.timestamp < 300,
-);
-if (!recent) {
-  return res.status(403).json({ error: "Confirme sua senha para remover a chave." });
-}
-
-const { id } = req.body ?? {};
-if (typeof id !== "string") {
-  return res.status(400).json({ error: "Chave não informada." });
-}
-
-const { error } = await supabaseAdmin
-  .from("user_passkeys")
-  .delete()
-  .eq("user_id", user.id)
-  .eq("id", id);
-```
-
-- [ ] Conferir num token real que a claim `amr` vem com `method: "password"`.
-
-Motivo: hoje a confirmação existe só na tela e qualquer sessão aberta apaga todas as chaves. O e-mail tem limite de envio.
-
-### 3.4 Erros e logs
-
-- [ ] Em `api/webauthn/*`, responder mensagem genérica e registrar `err` só no servidor.
-- [ ] Apagar os `console.log` de [AuthContext.tsx](../src/lib/AuthContext.tsx#L364-L373): imprimem a credencial.
-
-### 3.5 Migration
-
-- [ ] Em [webauthn_migration.sql](../supabase/webauthn_migration.sql), trocar o bloco de policies por:
+- [x] 3.1 Desafio de uso único: `delete().eq(...).is/eq("user_id", ...).gt("expires_at", ...).select(...).maybeSingle()`
+  em `login-verify.ts` e `register-verify.ts`, com erros genéricos (`221de4d`).
+- [x] 3.2 Login sem e-mail: sem parâmetro `email` nem `allowCredentials` (`2041e13`, `1bd5acd`).
+- [?] Apagar desafios vencidos antes de inserir, nas duas rotas de opções.
+- [x] 3.3 Remoção por `id` com senha confirmada há menos de 5 minutos (`2c086e4`, `667b67b`, testes em `ba107fc`).
+- [ ] Conferir num token real (produção) que a claim `amr` vem com `method: "password"` depois do
+  `signInWithPassword`. Sem isso a remoção responde 403 para todos.
+- [?] 3.4 Respostas genéricas em `api/webauthn/*` e nenhum `console.log` de credencial no `AuthContext.tsx`.
+  Conferir: `grep -rn "console.log" src/lib/AuthContext.tsx api/webauthn`. (Durante o teste no aparelho havia logs de
+  diagnóstico "Passkey native / browserSupportsWebAuthn"; não podem ir para produção.)
+- [x] 3.5 Migration `supabase/webauthn_migration.sql` aplicada no Supabase de produção (04/12/2026).
+- [?] Conferir no banco: `webauthn_challenges.user_id` aceita `null`; RLS ativa em `user_passkeys` com policy só de
+  `SELECT`; `get_user_id_by_email` removida; nenhuma policy de `DELETE` para o cliente (`df66a77`).
 
 ```sql
-DROP POLICY IF EXISTS "User can view own passkeys" ON public.user_passkeys;
-DROP POLICY IF EXISTS "Users can view own passkeys" ON public.user_passkeys;
-CREATE POLICY "Users can view own passkeys"
-    ON public.user_passkeys FOR SELECT
-    USING (auth.uid() = user_id);
-
--- remoção só pelo servidor
-DROP POLICY IF EXISTS "Users can delete own passkeys" ON public.user_passkeys;
+select column_name, is_nullable from information_schema.columns where table_name = 'webauthn_challenges';
+select tablename, rowsecurity from pg_tables where tablename in ('user_passkeys', 'webauthn_challenges');
+select tablename, policyname, cmd from pg_policies where tablename in ('user_passkeys', 'webauthn_challenges');
 ```
 
-- [ ] Trocar a função `get_user_id_by_email` (e seus `REVOKE`/`GRANT`) por
-  `DROP FUNCTION IF EXISTS public.get_user_id_by_email(TEXT);`.
-- [ ] Registrar a migration como pendente.
+## 4. Funcionalidade
 
-Motivo: o nome divergente da policy faz a segunda execução falhar.
+- [x] Convite para criar a chave depois do login com e-mail e senha (`2f3e217`), com OTP de 8 dígitos aceito na
+  remoção (`a23648b`).
+- [x] Várias chaves por conta, listadas e removidas por `id` (`2041e13`).
+- [?] Módulo `src/features/passkey/` (`passkeyService.ts`, `passkeyLogic.ts`, `passkeyTypes.ts` e componentes), com o
+  código de passkey fora do `AuthContext` (regras 3 e 4). Há um refactor do `AuthContext.tsx` (`ce41511`); confirmar o
+  que ficou.
+- [?] Convite só aparece com suporte, fora da redefinição de senha, sem chave na conta e sem recusa anterior
+  (`rolezinho:passkey-prompt:<userId>`).
+- [?] Mensagens traduzidas para cancelamento, chave existente e sem chave no aparelho.
 
-## 4. Funcionalidade, já na estrutura do projeto
+## 5. Testes
 
-- [ ] Criar `src/features/passkey/` com `passkeyService.ts`, `passkeyLogic.ts`, `passkeyTypes.ts` e os dois componentes.
-  Tirar do `AuthContext` o código de passkey; telas passam a usar o service (regras 3 e 4).
-- [ ] Restaurar os comentários apagados do `AuthContext` (versão do APK e modo beta).
+Estado em 04/12/2026, sobre `5e36c04`:
 
-### Várias chaves por conta
-
-- [ ] `register-options.ts`: apagar o bloco que responde 409
-  ([linhas 36-40](../api/webauthn/register-options.ts#L36-L40)). Manter `excludeCredentials`.
-- [ ] Perfil: listar `id`, `friendly_name` e `created_at` pelo service (RLS já permite), com "Adicionar chave neste
-  aparelho" sempre visível e "Remover" em cada item.
-- [ ] Chave já existente no aparelho: mostrar "Este aparelho já tem uma chave" (`InvalidStateError` no navegador).
-
-### Liberar para todos
-
-- [ ] `PasskeySettings`: remover `useDevMode`, o `return null` do modo desenvolvedor, `Boolean(registerPasskey)` e
-  `hasNativePasskeySupport`. Usar só `isPasskeySupported()`.
-
-### Convite após o login
-
-- [ ] Mostrar apenas se: há suporte, não está em redefinição de senha (`!recovering`), a conta não tem chave e o convite
-  não foi recusado.
-- [ ] "Agora não" grava `rolezinho:passkey-prompt:<userId>` no `localStorage`.
-- [ ] Criar ou remover chave atualiza convite e Perfil pela mesma fonte.
-
-Motivo: hoje volta a cada abertura, aparece sem suporte e cobre a tela de nova senha.
-
-### Mensagens
-
-- [ ] Traduzir os erros do plugin nativo (cancelamento, chave existente, sem chave no aparelho).
-
-## 5. Testes (obrigatório antes de liberar)
-
-- [ ] Mock do plugin `Passkey` em `src/test/setup.ts`.
-- [ ] `passkeyLogic`: suporte (navegador, APK com e sem plugin), nome do aparelho, tradução de erros.
-- [ ] `api/webauthn/*`: sem login; desafio vencido, reusado e de outro tipo; origem web e Android aceitas, outra
-  recusada; segunda chave; remoção sem senha recente; remoção de chave alheia.
-- [ ] Login: botão com e sem suporte, sucesso, erro, cancelamento.
-- [ ] Perfil: lista, vazio, erro, adicionar, remover.
-- [ ] Convite: aparece, não aparece em cada condição, recusa lembrada.
-- [ ] Componentes novos em `pages.smoke.test.tsx`.
-- [ ] ESLint sem erros: trocar os `any` e corrigir o efeito apontado.
+- `npx tsc -b` e `npm run build`: sem erros.
+- `npx vitest run`: **1695 de 1696 passam**. A falha é `src/test/sudokuGame.test.tsx` ("com o número travado, tocar em
+  várias células…"), vem do commit `84dbd8e` da `main`, o código do Sudoku é idêntico nas duas branches
+  (`git diff origin/main HEAD -- src/features/sudoku src/test/sudokuGame.test.tsx` vazio) e não envolve passkey.
+  Falha de forma consistente; precisa de correção à parte (escolher um dígito com pelo menos duas células abertas).
+- [x] Cobertura existente: `webauthn.test.ts` (suporte nativo e plugin registrado), `api.test.ts` (refatorado),
+  remoção com confirmação de senha, regressão da policy de `DELETE`, testes do login (`13fbb8d`).
+- [?] Rodar também `npm run typecheck:test` e `npx eslint` nos arquivos alterados.
+- [?] Conferir cobertura de: desafio vencido, reusado e de outro tipo; origem web e Android aceitas e outra recusada;
+  segunda chave; remoção sem senha recente; remoção de chave alheia; Perfil (lista, vazio, erro, adicionar, remover);
+  convite (cada condição e recusa lembrada); componentes em `pages.smoke.test.tsx`.
 
 ## 6. Documentação
 
-- [ ] Em `docs/backlog.md`, substituir toda a seção "Entrada com biometria (APK)", inclusive a nota no fim dela, por:
+- [x] Guia de revisão e guia de ações da branch (`4aaa5de`, `df84d80`) e backlog (`85761bc` no histórico antigo).
+- [?] `docs/backlog.md`: seção "Chave de acesso (passkey)" no lugar da de biometria, com as pendências de produção.
+- [?] `docs/estrutura-do-projeto.md`: módulo, rotas, variáveis e plugin.
 
-```markdown
-## Chave de acesso (passkey)
+## Pendências antes de publicar
 
-Decidido em 26/11/2026: substitui o plano de biometria com senha guardada. WebAuthn no site e no APK (plugin
-Credential Manager, com OTA), liberado a todas as contas, várias chaves por conta, sem serviço pago.
+- [ ] Fechar a decisão de contas sem senha (acima) e o item 2.8 (`assetlinks.json` simplificado).
+- [ ] Conferir os itens `[?]` acima e a claim `amr`.
+- [ ] Vercel (Production): `SUPABASE_SERVICE_ROLE_KEY`, URL do Supabase, Node 22 ou superior e, se diferirem do
+  padrão, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN` e `WEBAUTHN_EXTRA_ORIGINS`.
+- [ ] Abrir o PR de `feat-webauthn` para a `main` e pedir a revisão do outro dev. Merge com **squash** (o histórico da
+  branch tem 25 MB de backup) e apagar a branch remota.
+- [ ] Depois do merge: `npm run deploy:web`, commit e push na `main`; `npm run deploy:android` (há mudança nativa).
+- [ ] Validar o `assetlinks.json` em produção:
 
-Pendências de produção:
-
-- rodar `supabase/webauthn_migration.sql`;
-- conferir as variáveis do servidor;
-- publicar o site (com o `assetlinks.json`) e gerar APK novo.
+```powershell
+curl.exe -i https://rolezinho-amigos.vercel.app/.well-known/assetlinks.json
+curl.exe "https://digitalassetlinks.googleapis.com/v1/assetlinks:check?source.web.site=https://rolezinho-amigos.vercel.app&relation=delegate_permission/common.get_login_creds&target.android_app.package_name=com.taverna.amigos&target.android_app.certificate.sha256_fingerprint=D0:AD:EC:47:93:55:7E:72:5D:BD:C6:9A:29:3A:52:6B:34:5F:6B:D7:2A:C6:7C:9B:41:5E:2E:BF:44:04:98:1A"
 ```
 
-- [ ] Em `docs/estrutura-do-projeto.md`, incluir o módulo, as rotas, as variáveis e o plugin.
-- [ ] Ao concluir, apagar do backlog o que foi feito.
+  Esperado: `200`, `application/json` e `"linked": true`.
+- [ ] Teste final no aparelho com o **APK de release** (certificado `D0:AD:…:1A`): cadastrar, sair, entrar só com a
+  chave, cancelar o prompt, adicionar segunda chave, remover; criar conta; recuperar senha; abrir um APK antigo e
+  confirmar que nada de passkey aparece.
 
-## 7. Publicar
+## Como testar no celular (debug)
 
-- [ ] Regra 2 toda verde e `npm run build`.
-- [ ] Rodar a migration no Supabase.
-- [ ] Na Vercel, conferir `SUPABASE_SERVICE_ROLE_KEY`, URL do Supabase e Node 22 ou superior.
-  `WEBAUTHN_RP_ID` e `WEBAUTHN_ORIGIN` só se diferirem do padrão.
-- [ ] Merge na `main` com **squash** (o histórico da branch tem 25 MB de backup) e apagar a branch remota.
-- [ ] `npm run deploy:web`, commit e push na `main`.
-- [ ] `npm run deploy:android` (há mudança nativa).
-- [ ] No aparelho: cadastrar, sair, entrar, adicionar segunda chave, remover; criar conta; recuperar senha; abrir um
-  APK antigo e confirmar que nada de passkey aparece.
-
-## Testar no celular antes de publicar
-
-Com `npx vercel dev` rodando atrás de um túnel gratuito (PowerShell):
+Com `npx vercel dev` (porta 3001) atrás de um túnel gratuito (PowerShell):
 
 ```powershell
 $env:CAP_SERVER_URL = "https://SEU-TUNEL"
@@ -394,12 +207,17 @@ cd android; .\gradlew.bat assembleDebug
 Remove-Item Env:CAP_SERVER_URL
 ```
 
-- No `.env.local`: `WEBAUTHN_RP_ID` (domínio do túnel), `WEBAUTHN_ORIGIN` (URL completa) e
-  `WEBAUTHN_EXTRA_ORIGINS` (origem da sua chave debug).
-- Incluir a impressão da sua chave no `assetlinks.json` só localmente. **Não commitar.**
+- No `.env.local`: `WEBAUTHN_RP_ID` (domínio do túnel), `WEBAUTHN_ORIGIN` (URL completa) e `WEBAUTHN_EXTRA_ORIGINS`
+  (origem da chave debug: `android:apk-key-hash:y_sUca4DUH4PKOEo7qaJPAxg29RMHOr6bbC3sI1APyE`).
+- Incluir a impressão da chave debug (`CB:FB:14:71:…:3F:21`) no `assetlinks.json` só localmente. **Não commitar.**
 - Se o domínio do túnel for bloqueado pelo Vite, liberar `allowedHosts` por variável de ambiente.
+- O build exige JDK 21 (Gradle toolchain). Com Amazon Corretto, apontar `JAVA_HOME` para o 21 e rodar
+  `.\gradlew --stop` antes de tentar de novo.
 
 ## Já verificado
 
-Passo 1 com 2.1, 2.3 e 2.5, numa cópia: 1586 testes passam; `tsc -b`, `typecheck:test`, `npm run build` e o APK debug
-compilam. O restante não foi testado, nem nada em aparelho ou contra o Supabase real.
+- Plugin Android testado em aparelho (APK de debug), 04/12/2026.
+- `npx tsc -b` e `npm run build` sem erros; 1695 de 1696 testes passam (falha pré-existente do Sudoku, na `main`).
+- Migration rodada no Supabase de produção.
+- `assetlinks.json` hospedado com `200` e `application/json`; versão com `get_login_creds` ainda não publicada.
+- **Não testado:** APK de release assinado, remoção de chave com a claim `amr` real, Vercel com as variáveis de produção.
