@@ -1,9 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { FronteirasDifficultyPicker } from "@/features/letreco/fronteiras/FronteirasDifficultyPicker";
 import { FronteirasGame } from "@/features/letreco/FronteirasGame";
 import { WORLD, PAIRS, GRAPH } from "@/features/letreco/fronteirasData";
 import {
   bfsDistances,
+  blockedCountryOfDay,
+  graphWithout,
   getFronteirasGameDate,
   intermediatesCount,
   maxGuessesFor,
@@ -42,7 +45,7 @@ const lastSaved = () => savedRows()[savedRows().length - 1];
 const savedRows = () => allSavedRows().filter((r) => (r.guesses as string[]).length > 0);
 
 /** Abre o jogo; sem partida salva hoje, escolhe o nível no seletor (padrão: fácil). */
-const ready = async (difficulty: "Fácil" | "Difícil" = "Fácil") => {
+const ready = async (difficulty: "Fácil" | "Difícil" | "Desafio" = "Fácil") => {
   loginAs();
   renderWithProviders(<FronteirasGame />);
   const first = await screen.findByText(/Escolha a dificuldade|Palpites:/);
@@ -311,5 +314,121 @@ describe("FronteirasGame", () => {
     expect(text).toContain("🟩");
     expect(text).not.toContain(nameOf(FROM));
     expect(await screen.findByText(/Copiado!/)).toBeInTheDocument();
+  });
+});
+
+describe("FronteirasGame — modo desafio", () => {
+  // Dia fixo em que o par tem país bloqueável (não depende do relógio real).
+  const day = (() => {
+    for (let i = 0; i < 400; i++) {
+      const d = new Date(Date.UTC(2027, 0, 1 + i, 15));
+      const [a, b] = pairOfDay(PAIRS, d);
+      if (blockedCountryOfDay(GRAPH, a, b, d)) return d;
+    }
+    throw new Error("nenhum dia com desafio");
+  })();
+  const [F, T] = pairOfDay(PAIRS, day);
+  const BLOCKED = blockedCountryOfDay(GRAPH, F, T, day)!;
+  const reduced = graphWithout(GRAPH, BLOCKED);
+
+  it("oferece o desafio (×2), mostra o bloqueio e recusa o país bloqueado", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(day);
+    try {
+      await ready("Desafio");
+      expect(screen.getByText(/Bloqueado hoje/)).toBeInTheDocument();
+      expect(screen.getByText(/×2 nos pontos/)).toBeInTheDocument();
+      const blockedPath = screen.getByRole("img", { name: "Mapa-múndi" }).querySelector("path[data-blocked]");
+      expect(blockedPath?.getAttribute("data-iso")).toBe(BLOCKED);
+      // contornos dos países não chutados ficam escondidos, mas o bloqueado continua visível
+      const map = screen.getByRole("img", { name: "Mapa-múndi" });
+      expect(map.querySelectorAll("path[data-hidden]").length).toBeGreaterThan(100);
+      expect(map.querySelector(`path[data-iso="${BLOCKED}"]`)?.hasAttribute("data-hidden")).toBe(false);
+      const optimal = intermediatesCount(reduced, F, T)!;
+      expect(screen.getByText(`Palpites: 0/${maxGuessesFor(optimal)}`)).toBeInTheDocument();
+
+      guessBySubmit(nameOf(BLOCKED));
+      expect(await screen.findByText(/bloqueado hoje/i)).toBeInTheDocument();
+      expect(allSavedRows().filter((r) => (r.guesses as string[]).length > 0)).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("grava nível challenge e dobra a pontuação ao fechar a rota alternativa", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(day);
+    try {
+      await ready("Desafio");
+      const dt = bfsDistances(reduced, T);
+      let cur = F;
+      const path: string[] = [];
+      while (dt.get(cur)! > 1) {
+        cur = reduced.get(cur)!.find((n) => dt.get(n) === dt.get(cur)! - 1)!;
+        path.push(cur);
+      }
+      for (const iso of path) await guessByClick(iso);
+      await waitFor(() => expect(lastSaved()).toMatchObject({ difficulty: "challenge", status: "won", score: 200 }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("FronteirasDifficultyPicker — desafio", () => {
+  it("esconde o desafio quando o par do dia não permite bloqueio", async () => {
+    loginAs();
+    renderWithProviders(<FronteirasDifficultyPicker gameDate="2027-01-01" onPick={() => {}} challengeAvailable={false} />);
+    expect(await screen.findByRole("button", { name: /Difícil/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Desafio/ })).not.toBeInTheDocument();
+  });
+  it("mostra o desafio com ×2 e dispara onPick('challenge')", async () => {
+    loginAs();
+    const onPick = vi.fn();
+    renderWithProviders(<FronteirasDifficultyPicker gameDate="2027-01-01" onPick={onPick} />);
+    expect(await screen.findByText("×2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Desafio/ }));
+    expect(onPick).toHaveBeenCalledWith("challenge");
+  });
+});
+
+describe("FronteirasGame — modo treino", () => {
+  const openPracticePicker = async () => {
+    loginAs();
+    renderWithProviders(<FronteirasGame />);
+    fireEvent.click(await screen.findByRole("button", { name: /Modo treino/ }));
+    await screen.findByText("Treino — escolha o nível");
+  };
+
+  it("oferece os 3 níveis no treino, mesmo sem desafio ranqueado no dia", async () => {
+    await openPracticePicker();
+    for (const n of [/Fácil/, /Difícil/, /Desafio/]) {
+      expect(screen.getByRole("button", { name: n })).toBeInTheDocument();
+    }
+  });
+
+  it("treino desafio mostra bloqueio, aceita palpites e NÃO grava nada", async () => {
+    await openPracticePicker();
+    fireEvent.click(screen.getByRole("button", { name: /Desafio/ }));
+    await screen.findByLabelText("Palpite de país");
+    expect(screen.getByText(/Modo treino — Desafio/)).toBeInTheDocument();
+    expect(screen.getByText(/Bloqueado nesta rodada/)).toBeInTheDocument();
+    const wrong = WORLD.countries.map((c) => c.iso).find((i) => !!i && i !== FROM && i !== TO)!;
+    guessBySubmit(nameOf(wrong));
+    await waitFor(() => expect(screen.getByRole("list", { name: "Palpites" })).toBeInTheDocument());
+    expect(allSavedRows()).toHaveLength(0);
+  });
+
+  it("'Sair do treino' volta ao seletor do dia e 'Nova rodada' zera os palpites", async () => {
+    await openPracticePicker();
+    fireEvent.click(screen.getByRole("button", { name: /Fácil/ }));
+    await screen.findByLabelText("Palpite de país");
+    guessBySubmit(nameOf(WORLD.countries.find((c) => c.iso !== FROM && c.iso !== TO)!.iso));
+    await screen.findByRole("list", { name: "Palpites" });
+    fireEvent.click(screen.getByRole("button", { name: /Nova rodada/ }));
+    expect(screen.queryByRole("list", { name: "Palpites" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Sair do treino/ }));
+    expect(await screen.findByText("Escolha a dificuldade")).toBeInTheDocument();
+    expect(allSavedRows()).toHaveLength(0);
   });
 });

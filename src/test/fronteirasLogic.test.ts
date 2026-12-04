@@ -2,6 +2,12 @@ import { describe, it, expect } from "vitest";
 import {
   FRONTEIRAS_EXTRA_GUESSES,
   bfsDistances,
+  blockableCountries,
+  blockedCountryOfDay,
+  graphWithout,
+  parseDifficulty,
+  pickPracticeRound,
+  FRONTEIRAS_MAX_DETOUR,
   buildFronteirasShareText,
   buildGraph,
   colorForDistance,
@@ -362,5 +368,104 @@ describe("displayName", () => {
   });
   it("outros países ficam inalterados", () => {
     expect(displayName("BR", "Brasil")).toBe("Brasil");
+  });
+});
+
+describe("modo desafio (país bloqueado)", () => {
+  // A—B—D e A—C—E—D: B é o país-chave (único caminho mínimo), desvio de +1.
+  const g = buildGraph([
+    { iso: "A", name: "A", d: "", borders: ["B", "C"] },
+    { iso: "B", name: "B", d: "", borders: ["A", "D"] },
+    { iso: "C", name: "C", d: "", borders: ["A", "E"] },
+    { iso: "E", name: "E", d: "", borders: ["C", "D"] },
+    { iso: "D", name: "D", d: "", borders: ["B", "E"] },
+  ]);
+
+  it("graphWithout tira o país e as arestas que chegam nele", () => {
+    const r = graphWithout(g, "B");
+    expect(r.has("B")).toBe(false);
+    expect(r.get("A")).toEqual(["C"]);
+    expect(g.get("A")).toEqual(["B", "C"]); // original intacto
+  });
+
+  it("blockableCountries só devolve país-chave com desvio possível", () => {
+    expect(blockableCountries(g, "A", "D")).toEqual(["B"]);
+  });
+
+  it("sem desvio (ponte) ou par vizinho não há o que bloquear", () => {
+    const chain = buildGraph([
+      { iso: "A", name: "A", d: "", borders: ["B"] },
+      { iso: "B", name: "B", d: "", borders: ["A", "C"] },
+      { iso: "C", name: "C", d: "", borders: ["B"] },
+    ]);
+    expect(blockableCountries(chain, "A", "C")).toEqual([]);
+    expect(blockableCountries(g, "A", "B")).toEqual([]);
+  });
+
+  it("país que não está em todos os caminhos mínimos não conta como chave", () => {
+    const diamond = buildGraph([
+      { iso: "A", name: "A", d: "", borders: ["B", "C"] },
+      { iso: "B", name: "B", d: "", borders: ["A", "D"] },
+      { iso: "C", name: "C", d: "", borders: ["A", "D"] },
+      { iso: "D", name: "D", d: "", borders: ["B", "C"] },
+    ]);
+    expect(blockableCountries(diamond, "A", "D")).toEqual([]);
+  });
+
+  it("rota alternativa e mínimo consideram o bloqueio; pontos dobram", () => {
+    const r = graphWithout(g, "B");
+    expect(intermediatesCount(g, "A", "D")).toBe(1);
+    expect(intermediatesCount(r, "A", "D")).toBe(2);
+    expect(isSolved(r, "A", "D", ["C", "E"])).toBe(true);
+    expect(fronteirasScore(2, 2, true, "challenge")).toBe(200);
+    expect(fronteirasScore(2, 2, true, "easy")).toBe(100);
+  });
+
+  it("validateGuess recusa o país bloqueado", () => {
+    const valid = new Set(["A", "B", "C", "D", "E"]);
+    expect(validateGuess("B", [], "A", "D", valid, "B")).toBe("blocked");
+    expect(validateGuess("B", [], "A", "D", valid)).toBe("ok");
+  });
+
+  it("blockedCountryOfDay é estável no dia e null sem opção", () => {
+    const d = new Date("2026-12-03T15:00:00Z");
+    expect(blockedCountryOfDay(g, "A", "D", d)).toBe("B");
+    expect(blockedCountryOfDay(g, "A", "B", d)).toBeNull();
+  });
+
+  it("no pool real, a maioria dos pares aceita bloqueio e o desvio é curto", () => {
+    let ok = 0;
+    for (const [a, b] of PAIRS) {
+      const opts = blockableCountries(GRAPH, a, b);
+      if (opts.length) ok++;
+      const base = intermediatesCount(GRAPH, a, b)!;
+      for (const iso of opts) {
+        const alt = intermediatesCount(graphWithout(GRAPH, iso), a, b)!;
+        expect(alt - base).toBeGreaterThan(0);
+        expect(alt - base).toBeLessThanOrEqual(FRONTEIRAS_MAX_DETOUR);
+      }
+    }
+    expect(ok / PAIRS.length).toBeGreaterThan(0.6);
+  });
+
+  it("parseDifficulty aceita os três níveis e cai em fácil", () => {
+    expect(parseDifficulty("challenge")).toBe("challenge");
+    expect(parseDifficulty("hard")).toBe("hard");
+    expect(parseDifficulty("xyz")).toBe("easy");
+  });
+});
+
+describe("pickPracticeRound (treino)", () => {
+  it("fácil/difícil sorteiam um par do pool, sem bloqueio", () => {
+    for (const d of ["easy", "hard"] as const) {
+      const r = pickPracticeRound(PAIRS, GRAPH, d, () => 0);
+      expect(r).toEqual({ difficulty: d, from: PAIRS[0][0], to: PAIRS[0][1], blocked: null });
+    }
+  });
+  it("desafio sempre cai num par com país bloqueável e bloqueia um deles", () => {
+    for (const x of [0, 0.3, 0.7, 0.999]) {
+      const r = pickPracticeRound(PAIRS, GRAPH, "challenge", () => x);
+      expect(blockableCountries(GRAPH, r.from, r.to)).toContain(r.blocked);
+    }
   });
 });

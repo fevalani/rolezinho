@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import { cachedQuery } from "@/lib/localCache";
 import { fetchMyGameRow, saveMyGameRow } from "@/lib/offlineGames";
+import { parseDifficulty } from "./fronteirasLogic";
 import type {
   FronteirasDifficulty,
   FronteirasGame,
@@ -19,7 +20,7 @@ function mapRow(d: Record<string, unknown>): FronteirasGame {
     user_id: d.user_id as string,
     game_date: d.game_date as string,
     guesses: (d.guesses as string[]) ?? [],
-    difficulty: d.difficulty === "hard" ? "hard" : "easy",
+    difficulty: parseDifficulty(d.difficulty),
     status: d.status as GameStatus,
     attempts: Number(d.attempts ?? 0),
     score: Number(d.score ?? 0),
@@ -87,7 +88,7 @@ export async function getFronteirasDailyLeaderboard(
           user_id: r.user_id as string,
           display_name: profile?.display_name ?? "Jogador",
           avatar_url: profile?.avatar_url ?? null,
-          difficulty: (r.difficulty === "hard" ? "hard" : "easy") as FronteirasDifficulty,
+          difficulty: parseDifficulty(r.difficulty),
           status: r.status as GameStatus,
           attempts: Number(r.attempts ?? 0),
           score: Number(r.score ?? 0),

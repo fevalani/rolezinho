@@ -126,7 +126,7 @@ export const COLOR_FILL: Record<GuessColor, string> = {
   darkred: "#8a3b3b",
 };
 
-export type GuessValidation = "ok" | "unknown" | "duplicate" | "endpoint";
+export type GuessValidation = "ok" | "unknown" | "duplicate" | "endpoint" | "blocked";
 
 export function validateGuess(
   iso: string,
@@ -134,8 +134,10 @@ export function validateGuess(
   from: string,
   to: string,
   validIsos: Set<string>,
+  blocked?: string | null,
 ): GuessValidation {
   if (!validIsos.has(iso)) return "unknown";
+  if (blocked && iso === blocked) return "blocked";
   if (iso === from || iso === to) return "endpoint";
   if (guesses.includes(iso)) return "duplicate";
   return "ok";
@@ -195,8 +197,63 @@ export const FRONTEIRAS_DIFFICULTIES: Record<
 > = {
   easy: { label: "Fácil", description: "Mapa completo, com o contorno de todos os países", scoreMultiplier: 1 },
   hard: { label: "Difícil", description: "Só aparecem no mapa os países que você já chutou", scoreMultiplier: 1.5 },
+  challenge: {
+    label: "Desafio",
+    description: "Só aparecem os países que você chutar, e um país-chave está bloqueado: dê a volta por outra rota",
+    scoreMultiplier: 2,
+  },
 };
-export const FRONTEIRAS_DIFFICULTY_ORDER: FronteirasDifficulty[] = ["easy", "hard"];
+export const FRONTEIRAS_DIFFICULTY_ORDER: FronteirasDifficulty[] = ["easy", "hard", "challenge"];
+
+/** Difícil e fácil são níveis normais; o desafio ainda depende de haver um bloqueio válido no dia. */
+export function parseDifficulty(value: unknown): FronteirasDifficulty {
+  return value === "hard" || value === "challenge" ? value : "easy";
+}
+
+// ─── Modo desafio: país bloqueado ─────────────────────────────
+
+/** Quantas fronteiras a rota alternativa pode ter a mais que a original (mantém a dificuldade parecida). */
+export const FRONTEIRAS_MAX_DETOUR = 2;
+
+/** Cópia do grafo sem o país `iso` (e sem as arestas que chegam nele). */
+export function graphWithout(graph: Graph, iso: string): Graph {
+  const g: Graph = new Map();
+  for (const [k, ns] of graph) {
+    if (k !== iso) g.set(k, ns.filter((n) => n !== iso));
+  }
+  return g;
+}
+
+/**
+ * Países que podem ser bloqueados no desafio de um par: intermediários que estão em TODOS os
+ * caminhos mais curtos (país-chave: bloqueá-lo realmente alonga a rota), mas cuja remoção ainda
+ * deixa a origem ligada ao destino com no máximo `FRONTEIRAS_MAX_DETOUR` fronteiras a mais.
+ * Ordem alfabética (estável). Vazio se o desafio não faz sentido para o par.
+ */
+export function blockableCountries(graph: Graph, from: string, to: string): string[] {
+  const base = bfsDistances(graph, from).get(to);
+  if (base === undefined || base < 2) return [];
+  const onPath = shortestPathNodes(graph, from, to) ?? new Set<string>();
+  const out: string[] = [];
+  for (const iso of onPath) {
+    if (iso === from || iso === to) continue;
+    const d = bfsDistances(graphWithout(graph, iso), from).get(to);
+    if (d !== undefined && d > base && d - base <= FRONTEIRAS_MAX_DETOUR) out.push(iso);
+  }
+  return out.sort();
+}
+
+/** País bloqueado do dia no desafio (igual para todos), ou null se o par não permite. */
+export function blockedCountryOfDay(
+  graph: Graph,
+  from: string,
+  to: string,
+  date: Date = new Date(),
+): string | null {
+  const options = blockableCountries(graph, from, to);
+  if (options.length === 0) return null;
+  return options[((dayNumber(date) % options.length) + options.length) % options.length];
+}
 
 // ─── Par do dia ───────────────────────────────────────────────
 
@@ -367,4 +424,35 @@ export function buildFronteirasShareText(
 ): string {
   const tries = won ? `${colors.length}/${maxGuesses}` : `X/${maxGuesses}`;
   return `Fronteiras ${gameDate} ${tries}\n${colors.map((c) => EMOJI[c]).join("")}`;
+}
+
+// ─── Modo treino ──────────────────────────────────────────────
+
+export interface PracticeRound {
+  difficulty: FronteirasDifficulty;
+  from: string;
+  to: string;
+  /** Só no desafio: país bloqueado da rodada. */
+  blocked: string | null;
+}
+
+/**
+ * Rodada de treino: par aleatório do pool (qualquer nível). No desafio sorteia só entre pares
+ * que têm país bloqueável e escolhe o bloqueado também ao acaso. `rand` é injetável p/ testes.
+ */
+export function pickPracticeRound(
+  pairs: [string, string][],
+  graph: Graph,
+  difficulty: FronteirasDifficulty,
+  rand: () => number = Math.random,
+): PracticeRound {
+  const pick = <T,>(arr: T[]): T => arr[Math.min(arr.length - 1, Math.floor(rand() * arr.length))];
+  if (difficulty !== "challenge") {
+    const [from, to] = pick(pairs);
+    return { difficulty, from, to, blocked: null };
+  }
+  const usable = pairs.filter(([a, b]) => blockableCountries(graph, a, b).length > 0);
+  const [from, to] = pick(usable.length ? usable : pairs);
+  const options = blockableCountries(graph, from, to);
+  return { difficulty, from, to, blocked: options.length ? pick(options) : null };
 }

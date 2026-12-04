@@ -1,7 +1,10 @@
 export type GameStatus = "playing" | "won" | "lost";
 
-/** fácil: mapa com todos os contornos · difícil: só aparecem os países já chutados. */
-export type FronteirasDifficulty = "easy" | "hard";
+/**
+ * fácil: mapa com todos os contornos · difícil: só aparecem os países já chutados ·
+ * desafio: um país-chave do caminho está bloqueado e é preciso dar a volta.
+ */
+export type FronteirasDifficulty = "easy" | "hard" | "challenge";
 
 /** País do mapa: path SVG já projetado (viewBox do `world.json`) + vizinhos por código ISO. */
 export interface FronteirasCountry {

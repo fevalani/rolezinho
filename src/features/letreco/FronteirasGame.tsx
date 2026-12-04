@@ -11,6 +11,8 @@ import {
   FRONTEIRAS_MIN_WIN_SCORE,
   FRONTEIRAS_PENALTY_PER_EXTRA,
   distanceToPath,
+  blockedCountryOfDay,
+  graphWithout,
   buildFronteirasShareText,
   colorForDistance,
   fronteirasScore,
@@ -19,6 +21,8 @@ import {
   isSolved,
   maxGuessesFor,
   pairOfDay,
+  pickPracticeRound,
+  type PracticeRound,
   resolveCountry,
   searchCountries,
   shortestPath,
@@ -55,6 +59,7 @@ const VALIDATION_MSG = {
   unknown: "País não encontrado",
   duplicate: "Você já chutou esse país",
   endpoint: "Origem e destino já estão no mapa",
+  blocked: "Esse país está bloqueado hoje — dê a volta por outro caminho",
 } as const;
 
 function Leaderboard({
@@ -95,6 +100,7 @@ function Leaderboard({
             <p className="text-[0.65rem] text-[var(--text-muted)]">
               {e.status === "won" ? `Fechou em ${e.attempts} palpites` : "Não fechou"}
               {e.difficulty === "hard" && " · Difícil"}
+              {e.difficulty === "challenge" && " · Desafio"}
             </p>
           </div>
           <span className="text-sm font-bold text-[var(--gold)] shrink-0">{e.score} pts</span>
@@ -107,26 +113,54 @@ function Leaderboard({
 export function FronteirasGame() {
   const { user } = useAuth();
   const gameDate = useMemo(() => getFronteirasGameDate(), []);
-  const [from, to] = useMemo(() => pairOfDay(PAIRS), []);
-  const onPath = useMemo(() => shortestPathNodes(GRAPH, from, to) ?? new Set<string>(), [from, to]);
-  const example = useMemo(
-    () => (shortestPath(GRAPH, from, to) ?? []).slice(1, -1),
-    [from, to],
-  );
-  const optimal = useMemo(() => intermediatesCount(GRAPH, from, to) ?? 0, [from, to]);
-  const maxGuesses = maxGuessesFor(optimal);
-  const distances = useMemo(() => distanceToPath(GRAPH, onPath), [onPath]);
-
+  const [dayFrom, dayTo] = useMemo(() => pairOfDay(PAIRS), []);
+  // Desafio: um país-chave do caminho fica bloqueado (null = o par de hoje não permite).
+  const blockedOfDay = useMemo(() => blockedCountryOfDay(GRAPH, dayFrom, dayTo), [dayFrom, dayTo]);
   // null = ainda não escolheu hoje (mostra só o seletor, sem mapa)
-  const [difficulty, setDifficulty] = useState<FronteirasDifficulty | null>(null);
-  const [guesses, setGuesses] = useState<string[]>([]);
-  const [status, setStatus] = useState<GameStatus>("playing");
-  const [score, setScore] = useState(0);
+  const [rankedDifficulty, setDifficulty] = useState<FronteirasDifficulty | null>(null);
+  const [rGuesses, setGuesses] = useState<string[]>([]);
+  const [rStatus, setStatus] = useState<GameStatus>("playing");
+  const [rScore, setScore] = useState(0);
+  // Treino: rodada sorteada, efêmera (não grava, não entra no placar) e com qualquer nível.
+  const [practice, setPractice] = useState<PracticeRound | null>(null);
+  const [pGuesses, setPGuesses] = useState<string[]>([]);
+  const [choosingPractice, setChoosingPractice] = useState(false);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const [leaderboard, setLeaderboard] = useState<FronteirasLeaderboardEntry[]>([]);
   const [shareLabel, setShareLabel] = useState("Compartilhar resultado");
+
+  const isPractice = practice !== null;
+  const from = practice?.from ?? dayFrom;
+  const to = practice?.to ?? dayTo;
+  const difficulty = practice ? practice.difficulty : rankedDifficulty;
+  const guesses = practice ? pGuesses : rGuesses;
+
+  // No desafio, tudo (caminho, cores, mínimo, limite) é calculado sem o país bloqueado.
+  const blocked =
+    difficulty === "challenge" ? (practice ? practice.blocked : blockedOfDay) : null;
+  const graph = useMemo(() => (blocked ? graphWithout(GRAPH, blocked) : GRAPH), [blocked]);
+  const onPath = useMemo(() => shortestPathNodes(graph, from, to) ?? new Set<string>(), [graph, from, to]);
+  const example = useMemo(
+    () => (shortestPath(graph, from, to) ?? []).slice(1, -1),
+    [graph, from, to],
+  );
+  const optimal = useMemo(() => intermediatesCount(graph, from, to) ?? 0, [graph, from, to]);
+  const maxGuesses = maxGuessesFor(optimal);
+  const distances = useMemo(() => distanceToPath(graph, onPath), [graph, onPath]);
+
+  // No treino o resultado é derivado dos palpites (nada vem do banco).
+  const practiceWon = isPractice && isSolved(graph, from, to, pGuesses);
+  const practiceStatus: GameStatus = practiceWon
+    ? "won"
+    : pGuesses.length >= maxGuesses
+      ? "lost"
+      : "playing";
+  const status = isPractice ? practiceStatus : rStatus;
+  const score = practice
+    ? fronteirasScore(pGuesses.length, optimal, practiceWon, practice.difficulty)
+    : rScore;
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flash = useCallback((msg: string) => {
@@ -185,7 +219,7 @@ export function FronteirasGame() {
   );
 
   useEffect(() => {
-    if (!finished) return;
+    if (!finished || isPractice) return;
     let active = true;
     (async () => {
       const lb = await getFronteirasDailyLeaderboard(gameDate);
@@ -194,7 +228,7 @@ export function FronteirasGame() {
     return () => {
       active = false;
     };
-  }, [finished, gameDate]);
+  }, [finished, isPractice, gameDate]);
 
   const suggestions = useMemo(
     () => searchCountries(query, WORLD.countries, new Set([...guesses, from, to])),
@@ -204,13 +238,18 @@ export function FronteirasGame() {
   const submit = useCallback(
     async (iso: string) => {
       if (!user || finished || !difficulty) return;
-      const v = validateGuess(iso, guesses, from, to, VALID_ISOS);
+      const v = validateGuess(iso, guesses, from, to, VALID_ISOS, blocked);
       if (v !== "ok") {
         flash(VALIDATION_MSG[v]);
         return;
       }
       const next = [...guesses, iso];
-      const won = isSolved(GRAPH, from, to, next);
+      if (practice) {
+        setPGuesses(next);
+        setQuery("");
+        return;
+      }
+      const won = isSolved(graph, from, to, next);
       const lost = !won && next.length >= maxGuesses;
       const newStatus: GameStatus = won ? "won" : lost ? "lost" : "playing";
       const newScore = fronteirasScore(next.length, optimal, won, difficulty);
@@ -227,7 +266,7 @@ export function FronteirasGame() {
       });
       if (error) flash("Não foi possível salvar o palpite");
     },
-    [user, finished, difficulty, guesses, from, to, maxGuesses, optimal, gameDate, flash],
+    [user, finished, difficulty, practice, guesses, from, to, blocked, graph, maxGuesses, optimal, gameDate, flash],
   );
 
   const startGame = useCallback(
@@ -245,6 +284,19 @@ export function FronteirasGame() {
     },
     [user, gameDate],
   );
+
+  const startPractice = useCallback((diff: FronteirasDifficulty) => {
+    setPractice(pickPracticeRound(PAIRS, GRAPH, diff));
+    setPGuesses([]);
+    setQuery("");
+    setChoosingPractice(false);
+  }, []);
+
+  const exitPractice = useCallback(() => {
+    setPractice(null);
+    setPGuesses([]);
+    setQuery("");
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -283,8 +335,26 @@ export function FronteirasGame() {
     );
   }
 
+  if (choosingPractice) {
+    return (
+      <FronteirasDifficultyPicker
+        gameDate={gameDate}
+        practice
+        onPick={startPractice}
+        onBack={() => setChoosingPractice(false)}
+      />
+    );
+  }
+
   if (!difficulty) {
-    return <FronteirasDifficultyPicker gameDate={gameDate} onPick={startGame} />;
+    return (
+      <FronteirasDifficultyPicker
+        gameDate={gameDate}
+        onPick={startGame}
+        challengeAvailable={blockedOfDay !== null}
+        onPractice={() => setChoosingPractice(true)}
+      />
+    );
   }
 
   return (
@@ -325,6 +395,13 @@ export function FronteirasGame() {
               <b>Limite:</b> o nº de países do caminho mais curto + {FRONTEIRAS_EXTRA_GUESSES}{" "}
               palpites. Estourou sem fechar a rota, perdeu (0 pts).
             </li>
+            {blocked && (
+              <li>
+                <b>Desafio:</b> o país bloqueado não pode ser usado. O mínimo e o limite de
+                palpites já consideram a rota alternativa, então a dificuldade é parecida —
+                mas os pontos valem o dobro.
+              </li>
+            )}
             <li>
               <b>Pontos:</b> {FRONTEIRAS_BASE_SCORE} se fechar com o mínimo de palpites (
               {optimal} hoje). Cada palpite a mais — chute errado ou rota mais longa — tira{" "}
@@ -334,19 +411,64 @@ export function FronteirasGame() {
         </details>
       </div>
 
+      {isPractice ? (
+        <div className="flex flex-col items-center gap-1.5">
+          <p className="text-center text-[0.65rem] text-[var(--gold)]">
+            🎓 Modo treino — {FRONTEIRAS_DIFFICULTIES[difficulty].label}: não conta pro placar
+            nem grava nada, pode jogar quantas vezes quiser
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => startPractice(difficulty)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[rgba(201,165,90,0.12)] text-[var(--gold)] border border-[rgba(201,165,90,0.25)]"
+            >
+              🔁 Nova rodada
+            </button>
+            <button
+              onClick={() => setChoosingPractice(true)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[rgba(255,255,255,0.06)] text-[var(--text-secondary)] border border-[rgba(255,255,255,0.08)]"
+            >
+              Trocar nível
+            </button>
+            <button
+              onClick={exitPractice}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[rgba(255,255,255,0.06)] text-[var(--text-secondary)] border border-[rgba(255,255,255,0.08)]"
+            >
+              ↩️ Sair do treino
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          onClick={() => setChoosingPractice(true)}
+          className="self-center text-[0.65rem] text-[var(--text-muted)] underline"
+        >
+          🎓 Treinar (sem pontos)
+        </button>
+      )}
+
       <p className="text-center text-[0.65rem] text-[var(--text-muted)]">
-        Nível de hoje: <b>{FRONTEIRAS_DIFFICULTIES[difficulty].label}</b> · ×
+        {isPractice ? "Nível do treino:" : "Nível de hoje:"} <b>{FRONTEIRAS_DIFFICULTIES[difficulty].label}</b> · ×
         {FRONTEIRAS_DIFFICULTIES[difficulty].scoreMultiplier} nos pontos
-        {difficulty === "hard" && !finished && " · só aparecem os países que você já chutou"}
+        {(difficulty === "hard" || difficulty === "challenge") && !finished && " · só aparecem os países que você já chutou"}
       </p>
+      {blocked && (
+        <p
+          role="note"
+          className="text-center text-xs font-semibold text-[var(--red)] bg-[rgba(196,64,64,0.08)] border border-[rgba(196,64,64,0.25)] rounded-xl px-3 py-2"
+        >
+          🚫 Bloqueado {isPractice ? "nesta rodada" : "hoje"}: {nameNode(blocked)} — a rota não pode passar por ele
+        </p>
+      )}
 
       <FronteirasMap
-        hard={difficulty === "hard" && !finished}
+        hard={(difficulty === "hard" || difficulty === "challenge") && !finished}
         world={WORLD}
         from={from}
         to={to}
         colors={colors}
         revealed={revealed}
+        blocked={blocked ?? undefined}
       />
 
       {!finished && (
@@ -417,7 +539,7 @@ export function FronteirasGame() {
             className="text-center text-lg font-bold text-[var(--gold)]"
             style={{ fontFamily: "var(--font-display)" }}
           >
-            {status === "won" ? `Conectou! +${score} pts 🎉` : "Acabaram os palpites 😕"}
+            {status === "won" ? (isPractice ? `Conectou! (treino: ${score} pts) 🎉` : `Conectou! +${score} pts 🎉`) : "Acabaram os palpites 😕"}
           </p>
           {status === "won" && guesses.length > optimal && (
             <p className="text-center text-xs text-[var(--text-muted)]">
@@ -435,6 +557,8 @@ export function FronteirasGame() {
               ))}
             </p>
           )}
+          {!isPractice && (
+            <>
           <button
             onClick={handleShare}
             className="py-2.5 rounded-xl text-sm font-semibold bg-[rgba(201,165,90,0.12)] text-[var(--gold)] border border-[rgba(201,165,90,0.25)]"
@@ -451,6 +575,8 @@ export function FronteirasGame() {
           >
             Atualizar placar
           </button>
+            </>
+          )}
         </div>
       )}
     </div>
