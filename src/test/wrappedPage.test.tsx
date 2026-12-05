@@ -320,6 +320,18 @@ describe("WrappedAdminPage — quem vê", () => {
   });
 });
 
+describe("WrappedAdminPage — ativar", () => {
+  it("rascunho vira ativo pelo botão e grava is_active=true", async () => {
+    loginAs(ADMIN_USER);
+    mockDb.tables.wrapped_editions = [{ slug: "2026", is_active: false, config: { pageTitle: "Retro", slides: [{ type: "intro", title: "Oi" }] } }];
+    renderWithProviders(<WrappedAdminPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ativar" }));
+    expect(await screen.findByText(/ativada\./)).toBeInTheDocument();
+    const w = mockDb.writes.find((x) => x.table === "wrapped_editions" && x.op === "upsert")!;
+    expect(w.args[0]).toMatchObject({ slug: "2026", is_active: true });
+  });
+});
+
 describe("WrappedAdminPage", () => {
   it("bloqueia quem não é admin", async () => {
     loginAs(TEST_USER);

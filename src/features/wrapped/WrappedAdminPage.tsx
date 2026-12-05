@@ -80,6 +80,16 @@ export function WrappedAdminPage() {
     reload();
   };
 
+  const onToggleActive = async (e: WrappedEdition) => {
+    const { error } = await saveEdition({ ...e, isActive: !e.isActive }, user!.id);
+    setMessages([
+      error
+        ? { kind: "error", text: `Erro ao salvar: ${error}` }
+        : { kind: "ok", text: `Edição "${e.slug}" ${e.isActive ? "desativada (rascunho)" : "ativada"}.` },
+    ]);
+    reload();
+  };
+
   const openViewers = async (slug: string) => {
     setPanelMsg("");
     const [users, ids] = await Promise.all([fetchAppUsers(), fetchViewers(slug)]);
@@ -131,6 +141,9 @@ export function WrappedAdminPage() {
                 {counts[e.slug] ?? 0} {(counts[e.slug] ?? 0) === 1 ? "pessoa vê" : "pessoas veem"}
               </span>
             </span>
+            <button className="text-sm text-(--gold)" onClick={() => onToggleActive(e)}>
+              {e.isActive ? "Desativar" : "Ativar"}
+            </button>
             <button className="text-sm text-(--gold)" onClick={() => openViewers(e.slug)}>
               Quem vê
             </button>
