@@ -138,6 +138,9 @@
   background: rgba(0, 0, 0, 0.35);
   font-size: 1.1rem;
 }
+.wrapped-music {
+  right: 58px;
+}
 @keyframes wrappedRise {
   from { opacity: 0; transform: translateY(24px); }
   to { opacity: 1; transform: none; }

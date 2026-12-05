@@ -321,7 +321,7 @@ export async function addEntry(
     .select("id")
     .eq("table_id", tableId);
 
-  const insertPayload =
+  const insertPayload: { table_id: string; profile_id: string | null; external_name: string | null } =
     "profileId" in input
       ? { table_id: tableId, profile_id: input.profileId, external_name: null }
       : { table_id: tableId, profile_id: null, external_name: input.name };

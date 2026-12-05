@@ -19,6 +19,24 @@ import type { WrappedRaw } from "@/features/wrapped/wrappedTypes";
 
 const empty: WrappedRaw = { musics: [], culturaPosts: [], culturaItems: [], dice: [], games: [], predictions: [], rsvps: [] };
 
+describe("parseEdition: música de fundo", () => {
+  const base = { slug: "2026", pageTitle: "T", slides: [{ type: "intro", title: "Oi" }] };
+  it("lê url, título e limita o volume", () => {
+    const r = parseEdition({ ...base, music: { url: "/wrapped/2026/tema.mp3", title: "Tema", artist: "Grupo", volume: 3 } });
+    expect(r.edition?.music).toEqual({ url: "/wrapped/2026/tema.mp3", title: "Tema", artist: "Grupo", volume: 1 });
+  });
+  it("usa o volume padrão e aceita https", () => {
+    const r = parseEdition({ ...base, music: { url: "https://exemplo.com/a.mp3" } });
+    expect(r.edition?.music?.volume).toBe(0.4);
+  });
+  it("ignora url insegura ou ausente", () => {
+    for (const music of [{ url: "javascript:alert(1)" }, { url: "//evil.com/a.mp3" }, { title: "sem url" }, "x", null]) {
+      expect(parseEdition({ ...base, music }).edition?.music).toBeUndefined();
+    }
+    expect(parseEdition(base).edition?.music).toBeUndefined();
+  });
+});
+
 describe("parseEdition", () => {
   it("aceita o JSON de exemplo do pedido (aliases incluídos)", () => {
     const r = parseEdition({

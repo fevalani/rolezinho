@@ -66,6 +66,42 @@ describe("WrappedPage", () => {
     expect(await screen.findByText("Nos jogos do grupo")).toBeInTheDocument();
   });
 
+  it("sem música não mostra o botão; com música começa desligada e liga/desliga", async () => {
+    mockDb.tables.wrapped_editions = [edition];
+    const { unmount } = mount();
+    await screen.findByText("Preparado?");
+    expect(screen.queryByTestId("wrapped-audio")).not.toBeInTheDocument();
+    unmount();
+
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    mockDb.tables.wrapped_editions = [{ ...edition, config: { ...edition.config, music: { url: "/wrapped/2026/tema.mp3", title: "Tema", volume: 0.2 } } }];
+    mount();
+    await screen.findByText("Preparado?");
+    const audio = screen.getByTestId("wrapped-audio") as HTMLAudioElement;
+    expect(audio.getAttribute("src")).toBe("/wrapped/2026/tema.mp3");
+    expect(play).not.toHaveBeenCalled(); // nada de som sem toque
+    fireEvent.click(screen.getByRole("button", { name: /Tocar música: Tema/ }));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+    expect(audio.volume).toBeCloseTo(0.2);
+    fireEvent.click(screen.getByRole("button", { name: "Desligar música" }));
+    await waitFor(() => expect(pause).toHaveBeenCalled());
+    expect(screen.getByTestId("wrapped-root")).toBeInTheDocument(); // o toque no botão não troca de slide
+    play.mockRestore();
+    pause.mockRestore();
+  });
+
+  it("se o navegador bloquear o som, o botão volta para desligado", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValue(new Error("NotAllowed"));
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    mockDb.tables.wrapped_editions = [{ ...edition, config: { ...edition.config, music: { url: "/wrapped/2026/tema.mp3" } } }];
+    mount();
+    await screen.findByText("Preparado?");
+    fireEvent.click(screen.getByRole("button", { name: "Tocar música" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Tocar música" })).toHaveAttribute("aria-pressed", "false"));
+    play.mockRestore();
+  });
+
   it("toque nas laterais avança/volta e segurar não avança", async () => {
     mockDb.tables.wrapped_editions = [edition];
     mount();

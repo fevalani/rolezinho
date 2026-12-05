@@ -5,6 +5,7 @@ import { useAdmin } from "@/lib/useAdmin";
 import { hapticTap } from "@/lib/haptics";
 import { fetchEdition, fetchProfileNames, fetchUserRaw } from "./wrappedService";
 import {
+  DEFAULT_MUSIC_VOLUME,
   SLIDE_MS,
   buildSlides,
   clampIndex,
@@ -16,7 +17,7 @@ import {
   resolveGesture,
 } from "./wrappedLogic";
 import { canvasToBlob, downloadImage, drawShareCard, shareImage } from "./wrappedShare";
-import type { ResolvedSlide, WrappedEdition } from "./wrappedTypes";
+import type { ResolvedSlide, WrappedEdition, WrappedMusic } from "./wrappedTypes";
 import "./wrapped.css";
 
 type Load =
@@ -229,6 +230,7 @@ function Stories({
       <button className="wrapped-close" aria-label="Fechar" onClick={close}>
         ✕
       </button>
+      {edition.music && <MusicToggle music={edition.music} />}
 
       <SlideView key={slide.key} slide={slide}>
         {slide.kind === "outro" && (
@@ -249,6 +251,40 @@ function Stories({
         </div>
       )}
     </div>
+  );
+}
+
+/** Música de fundo opcional: começa desligada e só toca depois de um toque (regra dos navegadores). */
+function MusicToggle({ music }: { music: WrappedMusic }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [on, setOn] = useState(false);
+
+  useEffect(() => {
+    const el = audio.current;
+    if (!el) return;
+    el.volume = music.volume ?? DEFAULT_MUSIC_VOLUME;
+    if (!on) {
+      el.pause?.();
+      return;
+    }
+    const p = el.play?.();
+    if (p && typeof p.catch === "function") p.catch(() => setOn(false)); // bloqueado ou arquivo ausente
+  }, [on, music.volume]);
+
+  const label = [music.title, music.artist].filter(Boolean).join(" — ");
+  return (
+    <>
+      <audio ref={audio} src={music.url} loop preload="none" data-testid="wrapped-audio" />
+      <button
+        className="wrapped-close wrapped-music"
+        aria-label={on ? "Desligar música" : label ? `Tocar música: ${label}` : "Tocar música"}
+        aria-pressed={on}
+        title={label || undefined}
+        onClick={() => setOn((v) => !v)}
+      >
+        {on ? "🔊" : "🔇"}
+      </button>
+    </>
   );
 }
 

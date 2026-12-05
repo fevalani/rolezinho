@@ -30,6 +30,15 @@ export interface WrappedTheme {
   background?: string;
 }
 
+/** Trilha de fundo opcional. `url` é um caminho do site (/wrapped/…) ou https; só toca depois de um toque do usuário. */
+export interface WrappedMusic {
+  url: string;
+  title?: string;
+  artist?: string;
+  /** 0..1 (padrão 0.4). */
+  volume?: number;
+}
+
 export interface WrappedItem {
   rank: number;
   label: string;
@@ -54,6 +63,7 @@ export interface WrappedEdition {
   pageTitle: string;
   subtitle?: string;
   theme?: WrappedTheme;
+  music?: WrappedMusic;
   isActive: boolean;
   /** Janela de exibição, "YYYY-MM-DD" (fuso de São Paulo), ambos inclusive e opcionais. */
   startsAt?: string;
