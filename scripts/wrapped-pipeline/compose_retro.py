@@ -245,7 +245,8 @@ def _item(rank: int, label: str, sub: str | None = None) -> dict:
     return d
 
 
-def compose(base: dict[str, Any], retro: dict[str, Any], profiles: list[dict[str, Any]], *, max_quotes: int = 10, awards: bool = False) -> tuple[dict[str, Any], list[str]]:
+def compose(base: dict[str, Any], retro: dict[str, Any], profiles: list[dict[str, Any]], *, max_quotes: int = 10, awards: bool = False,
+            music: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[str]]:
     """Mantém os slides de números do `base` (intro, rankings, app) e troca os de IA pela retrospectiva + perfis."""
     keep = [s for s in base["slides"] if s["type"] in ("intro", "custom_ranking", "auto_user_stats") or
             (s["type"] == "highlight" and s.get("title", "").endswith("mensagens")) or
@@ -277,7 +278,7 @@ def compose(base: dict[str, Any], retro: dict[str, Any], profiles: list[dict[str
         slides.append({"type": "highlight", "title": cut(f"{pr['name']}: {pr['title']}", 100), "description": cut(pr["description"], 400)})
     for i, s in enumerate(slides, 1):
         s["position"] = i
-    out = {**base, "isActive": False, "slides": [{"position": s.pop("position"), **s} for s in slides]}  # quem ativa é você, em /admin/wrapped
+    out = {**base, **({"music": music} if music else {}), "isActive": False, "slides": [{"position": s.pop("position"), **s} for s in slides]}  # quem ativa é você, em /admin/wrapped
     return out, notes
 
 
@@ -314,6 +315,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--report", default=str(HERE / "output" / "perfis-para-validar.md"))
     p.add_argument("--max-quotes", type=int, default=10)
     p.add_argument("--awards", action="store_true", help="inclui os slides de indicados do Awards (padrão: fora da retrospectiva)")
+    p.add_argument("--musica", help="áudio de fundo: arquivo no bucket privado (ex.: 2026/tema.mp3, recomendado) ou /caminho ou https (público)")
+    p.add_argument("--musica-titulo")
+    p.add_argument("--musica-artista")
+    p.add_argument("--musica-volume", type=float, default=0.4)
     p.add_argument("--max-indicacoes", type=int, default=5, help="categorias do Awards por pessoa (equilibra os créditos)")
     p.add_argument("--perfis-manuais", default=str(HERE / "raw_data" / "perfis_manuais.json"),
                    help="título/frase escritos à mão por pessoa (opcional; fica no raw_data, ignorado pelo git)")
@@ -327,7 +332,8 @@ def main(argv: list[str] | None = None) -> int:
     profiles = build_profiles(stats, retro, awards=a.awards)
     if Path(a.perfis_manuais).exists():
         apply_overrides(profiles, json.loads(Path(a.perfis_manuais).read_text(encoding="utf-8")))
-    edition, notes = compose(base, retro, profiles, max_quotes=a.max_quotes, awards=a.awards)
+    edition, notes = compose(base, retro, profiles, max_quotes=a.max_quotes, awards=a.awards,
+                               music={**({"url": a.musica} if a.musica.startswith(("/", "http")) else {"path": a.musica}), "title": a.musica_titulo, "artist": a.musica_artista, "volume": a.musica_volume} if a.musica else None)
     Path(a.out).write_text(json.dumps(edition, ensure_ascii=False, indent=2), encoding="utf-8")
     Path(a.report).write_text(validation_report(profiles, retro), encoding="utf-8")
     print(f"✔ {len(edition['slides'])} slides → {a.out}\n✔ {len(profiles)} perfis → {a.report}")

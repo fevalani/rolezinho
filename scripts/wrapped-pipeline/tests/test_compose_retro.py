@@ -162,6 +162,24 @@ class ComposeTest(unittest.TestCase):
         self.assertIs(ed["isActive"], False)
         self.assertTrue(all(p["awards"] == [] for p in profs))
 
+    def test_music_is_added_only_when_given(self):
+        retro = cr.parse_retro(RETRO)
+        profs = cr.build_profiles(STATS, retro)
+        self.assertNotIn("music", cr.compose(BASE, retro, profs)[0])
+        m = {"url": "/wrapped/2026/tema.mp3", "title": "T", "artist": "A", "volume": 0.4}
+        self.assertEqual(cr.compose(BASE, retro, profs, music=m)[0]["music"], m)
+
+    def test_cli_music_path_vs_url(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "b.json").write_text(json.dumps(BASE)); (d / "s.json").write_text(json.dumps(STATS)); (d / "r.md").write_text(RETRO)
+            for arg, key in (("2026/tema.mp3", "path"), ("/wrapped/a.mp3", "url")):
+                cr.main(["--base", str(d / "b.json"), "--stats", str(d / "s.json"), "--retro", str(d / "r.md"),
+                         "--out", str(d / "o.json"), "--report", str(d / "p.md"), "--musica", arg])
+                m = json.loads((d / "o.json").read_text())["music"]
+                self.assertEqual(m[key], arg)
+                self.assertEqual({"path", "url"} - {key}, {k for k in ("path", "url") if k not in m})
+
     def test_report_lists_each_person(self):
         retro = cr.parse_retro(RETRO)
         rep = cr.validation_report(cr.build_profiles(STATS, retro), retro)

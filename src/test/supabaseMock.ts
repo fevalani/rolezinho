@@ -125,6 +125,7 @@ export const supabaseMock = {
     from: vi.fn(() => ({
       upload: vi.fn(async () => ({ data: { path: "x" }, error: null })),
       getPublicUrl: vi.fn(() => ({ data: { publicUrl: "https://test/x.png" } })),
+      createSignedUrl: vi.fn(async (path: string) => ({ data: { signedUrl: `https://test/signed/${path}` }, error: null })),
       remove: vi.fn(async () => ({ data: null, error: null })),
     })),
   },

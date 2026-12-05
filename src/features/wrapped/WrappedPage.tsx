@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
 import { useAdmin } from "@/lib/useAdmin";
 import { hapticTap } from "@/lib/haptics";
-import { fetchEdition, fetchProfileNames, fetchUserRaw } from "./wrappedService";
+import { fetchEdition, fetchMediaUrl, fetchProfileNames, fetchUserRaw } from "./wrappedService";
 import {
   DEFAULT_MUSIC_VOLUME,
   SLIDE_MS,
@@ -258,6 +258,17 @@ function Stories({
 function MusicToggle({ music }: { music: WrappedMusic }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [on, setOn] = useState(false);
+  const [src, setSrc] = useState<string | null>(music.url ?? null);
+
+  // Arquivo no bucket privado: a URL assinada vem antes do toque, para o play() ainda valer como gesto do usuário.
+  useEffect(() => {
+    if (music.url || !music.path) return;
+    let alive = true;
+    fetchMediaUrl(music.path).then((u) => alive && setSrc(u));
+    return () => {
+      alive = false;
+    };
+  }, [music.url, music.path]);
 
   useEffect(() => {
     const el = audio.current;
@@ -269,12 +280,13 @@ function MusicToggle({ music }: { music: WrappedMusic }) {
     }
     const p = el.play?.();
     if (p && typeof p.catch === "function") p.catch(() => setOn(false)); // bloqueado ou arquivo ausente
-  }, [on, music.volume]);
+  }, [on, music.volume, src]);
 
+  if (!src) return null; // sem permissão ou sem arquivo: nada de botão
   const label = [music.title, music.artist].filter(Boolean).join(" — ");
   return (
     <>
-      <audio ref={audio} src={music.url} loop preload="none" data-testid="wrapped-audio" />
+      <audio ref={audio} src={src} loop preload="none" data-testid="wrapped-audio" />
       <button
         className="wrapped-close wrapped-music"
         aria-label={on ? "Desligar música" : label ? `Tocar música: ${label}` : "Tocar música"}

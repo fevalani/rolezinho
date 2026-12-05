@@ -29,6 +29,18 @@ describe("parseEdition: música de fundo", () => {
     const r = parseEdition({ ...base, music: { url: "https://exemplo.com/a.mp3" } });
     expect(r.edition?.music?.volume).toBe(0.4);
   });
+  it("aceita arquivo do bucket privado (path) e rejeita caminhos perigosos", () => {
+    const ok = parseEdition({ ...base, music: { path: "2026/tema.mp3", title: "T" } }).edition?.music;
+    expect(ok).toEqual({ path: "2026/tema.mp3", title: "T", artist: undefined, volume: 0.4 });
+    for (const path of ["../segredo.mp3", "/2026/tema.mp3", "a/../b.mp3", "a b.mp3", "a//b.mp3", "https://x.com/a.mp3", ""]) {
+      expect(parseEdition({ ...base, music: { path } }).edition?.music, path).toBeUndefined();
+    }
+  });
+  it("path vence url quando vêm os dois (nada público por engano)", () => {
+    const m = parseEdition({ ...base, music: { path: "2026/tema.mp3", url: "https://x.com/a.mp3" } }).edition?.music;
+    expect(m?.path).toBe("2026/tema.mp3");
+    expect(m?.url).toBeUndefined();
+  });
   it("ignora url insegura ou ausente", () => {
     for (const music of [{ url: "javascript:alert(1)" }, { url: "//evil.com/a.mp3" }, { title: "sem url" }, "x", null]) {
       expect(parseEdition({ ...base, music }).edition?.music).toBeUndefined();

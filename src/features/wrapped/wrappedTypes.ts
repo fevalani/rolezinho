@@ -30,9 +30,14 @@ export interface WrappedTheme {
   background?: string;
 }
 
-/** Trilha de fundo opcional. `url` é um caminho do site (/wrapped/…) ou https; só toca depois de um toque do usuário. */
+/**
+ * Trilha de fundo opcional; só toca depois de um toque do usuário. Use um dos dois:
+ * - `path`: arquivo no bucket privado `wrapped-media` (só logado; o app pede uma URL assinada). Recomendado.
+ * - `url`: caminho do site (/wrapped/…) ou https (público: qualquer pessoa com o link baixa).
+ */
 export interface WrappedMusic {
-  url: string;
+  url?: string;
+  path?: string;
   title?: string;
   artist?: string;
   /** 0..1 (padrão 0.4). */

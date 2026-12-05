@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
-import { deleteEdition, fetchEdition, fetchAppUsers, fetchEditions, fetchProfileNames, fetchViewerCounts, fetchViewers, saveViewers, fetchUserRaw, saveEdition } from "@/features/wrapped/wrappedService";
+import { describe, it, expect, vi } from "vitest";
+import { supabase } from "@/lib/supabase";
+import { deleteEdition, fetchEdition, fetchMediaUrl, fetchAppUsers, fetchEditions, fetchProfileNames, fetchViewerCounts, fetchViewers, saveViewers, fetchUserRaw, saveEdition } from "@/features/wrapped/wrappedService";
 import { mockDb } from "./supabaseMock";
 
 const row = {
@@ -127,3 +128,28 @@ describe("wrappedService", () => {
     expect(mockDb.writes).toEqual([]);                     // leitura falhou: não apagou ninguém
   });
 });
+
+describe("fetchMediaUrl", () => {
+  it("pede URL assinada no bucket privado, por tempo limitado", async () => {
+    const createSignedUrl = vi.fn(async () => ({ data: { signedUrl: "https://s/x?token=1" }, error: null }));
+    const from = vi.spyOn(supabase.storage, "from").mockReturnValue({ createSignedUrl } as never);
+    expect(await fetchMediaUrl("2026/tema.mp3")).toBe("https://s/x?token=1");
+    expect(from).toHaveBeenCalledWith("wrapped-media");
+    expect(createSignedUrl).toHaveBeenCalledWith("2026/tema.mp3", 21600);
+    from.mockRestore();
+  });
+  it("erro, resposta vazia ou exceção → null", async () => {
+    for (const impl of [
+      async () => ({ data: null, error: { message: "denied" } }),
+      async () => ({ data: { signedUrl: "" }, error: null }),
+      async () => {
+        throw new Error("rede");
+      },
+    ]) {
+      const from = vi.spyOn(supabase.storage, "from").mockReturnValue({ createSignedUrl: vi.fn(impl) } as never);
+      expect(await fetchMediaUrl("a.mp3")).toBeNull();
+      from.mockRestore();
+    }
+  });
+});
+

@@ -83,16 +83,24 @@ function parseTheme(v: unknown): WrappedTheme | undefined {
   return theme.primary || theme.secondary || theme.background ? theme : undefined;
 }
 
+/** Caminho dentro do bucket (sem barra inicial, sem "..", só caracteres seguros). */
+export function safeStoragePath(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const s = v.trim();
+  return /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(s) && !s.split("/").includes("..") ? s : undefined;
+}
+
 export const DEFAULT_MUSIC_VOLUME = 0.4;
 
 function parseMusic(v: unknown): WrappedMusic | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>;
   const url = safeUrl(o.url);
-  if (!url) return undefined;
+  const path = safeStoragePath(o.path);
+  if (!url && !path) return undefined;
   const vol = Number(o.volume);
   return {
-    url,
+    ...(path ? { path } : { url }),
     title: str(o.title, 80),
     artist: str(o.artist, 80),
     volume: Number.isFinite(vol) && o.volume !== "" && o.volume != null ? Math.min(1, Math.max(0, vol)) : DEFAULT_MUSIC_VOLUME,

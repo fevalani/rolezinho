@@ -9,6 +9,7 @@ import { HomePage } from "@/pages/HomePage";
 import { SeasonalThemeProvider } from "@/lib/seasonal/SeasonalThemeContext";
 import { ADMIN_USER, TEST_USER, flush, loginAs, renderWithProviders } from "./helpers";
 import { mockDb } from "./supabaseMock";
+import { supabase } from "@/lib/supabase";
 
 const edition = {
   slug: "2026",
@@ -89,6 +90,28 @@ describe("WrappedPage", () => {
     expect(screen.getByTestId("wrapped-root")).toBeInTheDocument(); // o toque no botão não troca de slide
     play.mockRestore();
     pause.mockRestore();
+  });
+
+  it("música no bucket privado: usa a URL assinada e só mostra o botão com ela", async () => {
+    mockDb.tables.wrapped_editions = [{ ...edition, config: { ...edition.config, music: { path: "2026/tema.mp3", title: "Tema" } } }];
+    mount();
+    await screen.findByText("Preparado?");
+    const audio = (await screen.findByTestId("wrapped-audio")) as HTMLAudioElement;
+    expect(audio.getAttribute("src")).toBe("https://test/signed/2026/tema.mp3");
+    expect(screen.getByRole("button", { name: /Tocar música: Tema/ })).toBeInTheDocument();
+  });
+
+  it("sem permissão para o arquivo (sem URL assinada) não aparece botão nem áudio", async () => {
+    const from = vi.spyOn(supabase.storage, "from").mockReturnValue({
+      createSignedUrl: vi.fn(async () => ({ data: null, error: { message: "denied" } })),
+    } as never);
+    mockDb.tables.wrapped_editions = [{ ...edition, config: { ...edition.config, music: { path: "2026/tema.mp3" } } }];
+    mount();
+    await screen.findByText("Preparado?");
+    await waitFor(() => expect(from).toHaveBeenCalledWith("wrapped-media"));
+    expect(screen.queryByTestId("wrapped-audio")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /música/i })).not.toBeInTheDocument();
+    from.mockRestore();
   });
 
   it("se o navegador bloquear o som, o botão volta para desligado", async () => {

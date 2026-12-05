@@ -197,3 +197,17 @@ export async function fetchUserRaw(userId: string | null, slug: string): Promise
     rsvps: rsvps as WrappedRaw["rsvps"],
   };
 }
+
+/** Bucket privado da música (migration: supabase/wrapped_media_migration.sql). */
+export const MEDIA_BUCKET = "wrapped-media";
+const MEDIA_URL_TTL_S = 6 * 60 * 60; // cobre uma sessão longa em loop; depois disso a URL some
+
+/** URL assinada do arquivo no bucket privado; só funciona logado. `null` se faltar arquivo ou permissão. */
+export async function fetchMediaUrl(path: string): Promise<string | null> {
+  try {
+    const { data, error } = await supabase.storage.from(MEDIA_BUCKET).createSignedUrl(path, MEDIA_URL_TTL_S);
+    return error || !data?.signedUrl ? null : data.signedUrl;
+  } catch {
+    return null;
+  }
+}
