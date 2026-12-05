@@ -67,7 +67,16 @@ describe("WrappedPage", () => {
     expect(await screen.findByText("Nos jogos do grupo")).toBeInTheDocument();
   });
 
-  it("sem música não mostra o botão; com música começa desligada e liga/desliga", async () => {
+  it("o fundo tem a sombra do hero (rostos girando), decorativa e sem capturar toque", async () => {
+    mockDb.tables.wrapped_editions = [edition];
+    mount();
+    await screen.findByText("Preparado?");
+    const orbit = screen.getByTestId("wrapped-orbit");
+    expect(orbit).toHaveAttribute("aria-hidden", "true");
+    expect(orbit.querySelector('[data-testid="roots-ring"]')).not.toBeNull();
+  });
+
+  it("sem música não mostra o botão; com música já começa tocando e o botão muta/religa", async () => {
     mockDb.tables.wrapped_editions = [edition];
     const { unmount } = mount();
     await screen.findByText("Preparado?");
@@ -81,12 +90,12 @@ describe("WrappedPage", () => {
     await screen.findByText("Preparado?");
     const audio = screen.getByTestId("wrapped-audio") as HTMLAudioElement;
     expect(audio.getAttribute("src")).toBe("/wrapped/2026/tema.mp3");
-    expect(play).not.toHaveBeenCalled(); // nada de som sem toque
-    fireEvent.click(screen.getByRole("button", { name: /Tocar música: Tema/ }));
-    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1)); // toca sem precisar de toque
     expect(audio.volume).toBeCloseTo(0.2);
     fireEvent.click(screen.getByRole("button", { name: "Desligar música" }));
     await waitFor(() => expect(pause).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: /Tocar música: Tema/ }));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
     expect(screen.getByTestId("wrapped-root")).toBeInTheDocument(); // o toque no botão não troca de slide
     play.mockRestore();
     pause.mockRestore();
@@ -98,7 +107,7 @@ describe("WrappedPage", () => {
     await screen.findByText("Preparado?");
     const audio = (await screen.findByTestId("wrapped-audio")) as HTMLAudioElement;
     expect(audio.getAttribute("src")).toBe("https://test/signed/2026/tema.mp3");
-    expect(screen.getByRole("button", { name: /Tocar música: Tema/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Desligar música" })).toBeInTheDocument(); // começa tocando
   });
 
   it("sem permissão para o arquivo (sem URL assinada) não aparece botão nem áudio", async () => {
@@ -114,14 +123,16 @@ describe("WrappedPage", () => {
     from.mockRestore();
   });
 
-  it("se o navegador bloquear o som, o botão volta para desligado", async () => {
-    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValue(new Error("NotAllowed"));
+  it("se o navegador bloquear o autoplay, fica desligado e liga no primeiro toque", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValueOnce(new Error("NotAllowed")).mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     mockDb.tables.wrapped_editions = [{ ...edition, config: { ...edition.config, music: { url: "/wrapped/2026/tema.mp3" } } }];
     mount();
     await screen.findByText("Preparado?");
-    fireEvent.click(screen.getByRole("button", { name: "Tocar música" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Tocar música" })).toHaveAttribute("aria-pressed", "false"));
+    fireEvent.pointerDown(screen.getByTestId("wrapped-root")); // primeiro toque na tela
+    await waitFor(() => expect(screen.getByRole("button", { name: "Desligar música" })).toHaveAttribute("aria-pressed", "true"));
+    expect(play).toHaveBeenCalledTimes(2);
     play.mockRestore();
   });
 

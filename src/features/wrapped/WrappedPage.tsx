@@ -17,6 +17,7 @@ import {
   resolveGesture,
 } from "./wrappedLogic";
 import { canvasToBlob, downloadImage, drawShareCard, shareImage } from "./wrappedShare";
+import { RolezinhoOrbit } from "@/features/home/RolezinhoOrbit";
 import type { ResolvedSlide, WrappedEdition, WrappedMusic } from "./wrappedTypes";
 import "./wrapped.css";
 
@@ -216,6 +217,9 @@ function Stories({
       aria-label={edition.pageTitle}
     >
       <div className="wrapped-bg" />
+      <div className="wrapped-orbit" aria-hidden="true" data-testid="wrapped-orbit">
+        <RolezinhoOrbit />
+      </div>
       {slide.backgroundImageUrl && (
         <img key={slide.key + "bg"} src={slide.backgroundImageUrl} alt="" className="wrapped-bgimg" />
       )}
@@ -254,10 +258,13 @@ function Stories({
   );
 }
 
-/** Música de fundo opcional: começa desligada e só toca depois de um toque (regra dos navegadores). */
+/**
+ * Música de fundo opcional: começa tocando e o botão silencia. Se o navegador bloquear o
+ * autoplay, fica desligada e liga no primeiro toque na tela (regra dos navegadores).
+ */
 function MusicToggle({ music }: { music: WrappedMusic }) {
   const audio = useRef<HTMLAudioElement>(null);
-  const [on, setOn] = useState(false);
+  const [on, setOn] = useState(true);
   const [src, setSrc] = useState<string | null>(music.url ?? null);
 
   // Arquivo no bucket privado: a URL assinada vem antes do toque, para o play() ainda valer como gesto do usuário.
@@ -279,7 +286,18 @@ function MusicToggle({ music }: { music: WrappedMusic }) {
       return;
     }
     const p = el.play?.();
-    if (p && typeof p.catch === "function") p.catch(() => setOn(false)); // bloqueado ou arquivo ausente
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {
+        // Bloqueado ou arquivo ausente: desliga e tenta de novo no primeiro toque (fora do botão de mutar).
+        setOn(false);
+        const retry = (ev: Event) => {
+          if ((ev.target as Element | null)?.closest?.(".wrapped-music")) return;
+          window.removeEventListener("pointerdown", retry);
+          setOn(true);
+        };
+        window.addEventListener("pointerdown", retry);
+      });
+    }
   }, [on, music.volume, src]);
 
   if (!src) return null; // sem permissão ou sem arquivo: nada de botão

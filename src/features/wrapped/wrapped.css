@@ -18,6 +18,23 @@
     var(--w-bg);
   animation: wrappedDrift 9s ease-in-out infinite alternate;
 }
+/* Sombra do hero da home (rostos girando em volta da caneca): só silhueta, atrás do texto. */
+.wrapped-orbit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.16;
+  filter: brightness(0) blur(1.5px);
+}
+.wrapped-orbit > * {
+  height: min(100dvh, 130vw);
+  width: auto;
+}
 .wrapped-bgimg {
   position: absolute;
   inset: 0;
