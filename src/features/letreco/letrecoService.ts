@@ -8,7 +8,7 @@ import type {
   LetrecoStats,
   OverallEntry,
 } from "./letrecoTypes";
-import { MAX_ATTEMPTS, getGameDate } from "./letrecoLogic";
+import { MAX_ATTEMPTS, getGameDate, getGameYear, yearRange } from "./letrecoLogic";
 
 // ══════════════════════════════════════════════════════════════
 // Partida do dia
@@ -188,12 +188,17 @@ export async function getDailyLeaderboard(
  * Ranking geral: soma de pontos de cada jogador em todos os dias.
  * Ordena por pontos desc, depois mais vitórias, depois mais jogos.
  */
-export async function getOverallLeaderboard(): Promise<OverallEntry[]> {
-  const { data } = await cachedQuery(`lb:getOverallLeaderboard`, () =>
+export async function getOverallLeaderboard(
+  year: number = getGameYear(),
+): Promise<OverallEntry[]> {
+  const { from, to } = yearRange(year);
+  const { data } = await cachedQuery(`lb:getOverallLeaderboard:${year}`, () =>
       supabase
         .from("letreco_games")
         .select("user_id, status, score, profiles(display_name, avatar_url)")
-        .neq("status", "playing"),
+        .neq("status", "playing")
+        .gte("game_date", from)
+        .lte("game_date", to),
     );
 
   const rows = (data ?? []) as Record<string, unknown>[];

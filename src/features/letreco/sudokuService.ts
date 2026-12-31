@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import { cachedQuery } from "@/lib/localCache";
 import { fetchMyGameRow, saveMyGameRow } from "@/lib/offlineGames";
+import { getGameYear, yearRange } from "./letrecoLogic";
 import type {
   GameStatus,
   SudokuDifficulty,
@@ -114,13 +115,18 @@ export async function getSudokuDailyLeaderboard(
   }
 }
 
-export async function getSudokuOverallEntries(): Promise<SudokuOverallEntry[]> {
+export async function getSudokuOverallEntries(
+  year: number = getGameYear(),
+): Promise<SudokuOverallEntry[]> {
   try {
-    const { data } = await cachedQuery(`lb:getSudokuOverallEntries`, () =>
+    const { from, to } = yearRange(year);
+    const { data } = await cachedQuery(`lb:getSudokuOverallEntries:${year}`, () =>
       supabase
         .from("sudoku_games")
         .select("user_id, status, score, profiles(display_name, avatar_url)")
-        .eq("status", "won"),
+        .eq("status", "won")
+        .gte("game_date", from)
+        .lte("game_date", to),
     );
 
     const rows = (data ?? []) as Record<string, unknown>[];

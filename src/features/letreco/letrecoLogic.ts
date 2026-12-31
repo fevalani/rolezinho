@@ -271,6 +271,27 @@ export function getGameDate(date: Date = new Date()): string {
   }).format(date);
 }
 
+/** Primeiro ano com partidas nos jogos diários (início do filtro por ano). */
+export const FIRST_GAME_YEAR = 2026;
+
+/** Ano corrente no fuso America/Sao_Paulo. */
+export function getGameYear(date: Date = new Date()): number {
+  return Number(getGameDate(date).slice(0, 4));
+}
+
+/** Anos disponíveis no filtro do ranking, do mais recente ao mais antigo. */
+export function getRankingYears(date: Date = new Date()): number[] {
+  const current = Math.max(getGameYear(date), FIRST_GAME_YEAR);
+  const years: number[] = [];
+  for (let y = current; y >= FIRST_GAME_YEAR; y--) years.push(y);
+  return years;
+}
+
+/** Intervalo [início, fim] de `game_date` ("YYYY-MM-DD") de um ano. */
+export function yearRange(year: number): { from: string; to: string } {
+  return { from: `${year}-01-01`, to: `${year}-12-31` };
+}
+
 /** A palavra secreta do dia (igual para todos). */
 export function getWordOfDay(date: Date = new Date()): string {
   if (WORD_LIST.length === 0) return "";

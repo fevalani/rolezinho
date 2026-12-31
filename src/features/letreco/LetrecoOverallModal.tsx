@@ -71,11 +71,18 @@ export function OverallRankingModal({
   entries,
   meId,
   onClose,
+  year,
+  years,
+  onYearChange,
 }: {
   gameMode: GameMode;
   entries: OverallEntry[] | null;
   meId: string | undefined;
   onClose: () => void;
+  /** Ano exibido; com `years` e `onYearChange` mostra o filtro de anos. */
+  year?: number;
+  years?: number[];
+  onYearChange?: (year: number) => void;
 }) {
   const [title, short] = OVERALL_TITLE[gameMode];
   return (
@@ -101,8 +108,27 @@ export function OverallRankingModal({
           </button>
         </div>
         <p className="text-xs text-[var(--text-muted)] mb-4">
-          {short} · pontuação acumulada de todos os dias
+          {short} · pontuação acumulada {year ? `em ${year}` : "de todos os dias"}
         </p>
+        {year !== undefined && years && years.length > 1 && onYearChange && (
+          <div className="flex gap-1.5 mb-4 overflow-x-auto" role="tablist" aria-label="Ano">
+            {years.map((y) => (
+              <button
+                key={y}
+                role="tab"
+                aria-selected={y === year}
+                onClick={() => onYearChange(y)}
+                className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                  y === year
+                    ? "bg-[rgba(201,165,90,0.15)] border-[rgba(201,165,90,0.4)] text-[var(--gold)]"
+                    : "border-[rgba(255,255,255,0.08)] text-[var(--text-muted)]"
+                }`}
+              >
+                {y}
+              </button>
+            ))}
+          </div>
+        )}
         {entries ? (
           <OverallLeaderboard entries={entries} meId={meId} />
         ) : (

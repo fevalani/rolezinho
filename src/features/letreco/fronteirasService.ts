@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import { cachedQuery } from "@/lib/localCache";
 import { fetchMyGameRow, saveMyGameRow } from "@/lib/offlineGames";
+import { getGameYear, yearRange } from "./letrecoLogic";
 import { parseDifficulty } from "./fronteirasLogic";
 import type {
   FronteirasDifficulty,
@@ -105,13 +106,18 @@ export async function getFronteirasDailyLeaderboard(
   }
 }
 
-export async function getFronteirasOverallEntries(): Promise<FronteirasOverallEntry[]> {
+export async function getFronteirasOverallEntries(
+  year: number = getGameYear(),
+): Promise<FronteirasOverallEntry[]> {
   try {
-    const { data } = await cachedQuery(`lb:getFronteirasOverallEntries`, () =>
+    const { from, to } = yearRange(year);
+    const { data } = await cachedQuery(`lb:getFronteirasOverallEntries:${year}`, () =>
       supabase
         .from("fronteiras_games")
         .select("user_id, status, score, profiles(display_name, avatar_url)")
-        .neq("status", "playing"),
+        .neq("status", "playing")
+        .gte("game_date", from)
+        .lte("game_date", to),
     );
 
     const byUser = new Map<string, FronteirasOverallEntry>();

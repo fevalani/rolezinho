@@ -3,7 +3,7 @@ import { cachedQuery, readCache, writeCache } from "@/lib/localCache";
 import { isNetworkErrorMessage, isOnline } from "@/lib/online";
 import { fetchMyGameRow, saveMyGameRow } from "@/lib/offlineGames";
 import { LETROSO_WORDS, normalize } from "./letrosoLogic";
-import { isValidWord } from "./letrecoLogic";
+import { getGameYear, isValidWord, yearRange } from "./letrecoLogic";
 import type {
   GameStatus,
   LetrosoGame,
@@ -134,13 +134,18 @@ export async function getLetrosoDailyLeaderboard(
   }
 }
 
-export async function getLetrosoOverallEntries(): Promise<LetrosoOverallEntry[]> {
+export async function getLetrosoOverallEntries(
+  year: number = getGameYear(),
+): Promise<LetrosoOverallEntry[]> {
   try {
-    const { data } = await cachedQuery(`lb:getLetrosoOverallEntries`, () =>
+    const { from, to } = yearRange(year);
+    const { data } = await cachedQuery(`lb:getLetrosoOverallEntries:${year}`, () =>
       supabase
         .from("letroso_games")
         .select("user_id, status, score, profiles(display_name, avatar_url)")
-        .neq("status", "playing"),
+        .neq("status", "playing")
+        .gte("game_date", from)
+        .lte("game_date", to),
     );
 
     const rows = (data ?? []) as Record<string, unknown>[];

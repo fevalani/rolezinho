@@ -14,6 +14,8 @@ import {
   MAX_ATTEMPTS,
   getWordOfDay,
   getGameDate,
+  getGameYear,
+  getRankingYears,
   getPracticeWord,
   normalize,
   isValidWord,
@@ -332,7 +334,7 @@ const FronteirasGame = lazy(() =>
   import("./FronteirasGame").then((m) => ({ default: m.FronteirasGame })),
 );
 
-const OVERALL_FETCHERS: Record<GameMode, () => Promise<OverallEntry[]>> = {
+const OVERALL_FETCHERS: Record<GameMode, (year: number) => Promise<OverallEntry[]>> = {
   letreco: getOverallLeaderboard,
   letroso: getLetrosoOverallEntries,
   sudoku: getSudokuOverallEntries,
@@ -374,6 +376,9 @@ export function LetrecoPage() {
   const [tab, setTab] = useState<Tab>("ranking");
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [overall, setOverall] = useState<OverallEntry[] | null>(null);
+  const [overallYear, setOverallYear] = useState(() => getGameYear());
+  const overallYearRef = useRef(overallYear);
+  const rankingYears = useMemo(() => getRankingYears(), []);
   const [gameMode, setGameMode] = useState<GameMode>("letreco");
   const [stats, setStats] = useState<LetrecoStats | null>(null);
   const [shareLabel, setShareLabel] = useState("Compartilhar resultado");
@@ -438,12 +443,22 @@ export function LetrecoPage() {
     setStats(st);
   }, [user, gameDate]);
 
+  const loadOverall = useCallback(
+    async (year: number) => {
+      overallYearRef.current = year;
+      setOverallYear(year);
+      setOverall(null);
+      const lb = await OVERALL_FETCHERS[gameMode](year);
+      // Ignora resposta atrasada se o usuário já trocou de ano
+      if (overallYearRef.current === year) setOverall(lb);
+    },
+    [gameMode],
+  );
+
   const openOverall = useCallback(async () => {
     setShowOverall(true);
-    setOverall(null);
-    const lb = await OVERALL_FETCHERS[gameMode]();
-    setOverall(lb);
-  }, [gameMode]);
+    await loadOverall(getGameYear());
+  }, [loadOverall]);
 
   // Carrega a partida do dia
   useEffect(() => {
@@ -1068,6 +1083,9 @@ export function LetrecoPage() {
           gameMode={gameMode}
           entries={overall}
           meId={user?.id}
+          year={overallYear}
+          years={rankingYears}
+          onYearChange={loadOverall}
           onClose={() => setShowOverall(false)}
         />
       )}

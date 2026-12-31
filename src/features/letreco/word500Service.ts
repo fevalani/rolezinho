@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import { cachedQuery } from "@/lib/localCache";
 import { fetchMyGameRow, saveMyGameRow } from "@/lib/offlineGames";
+import { getGameYear, yearRange } from "./letrecoLogic";
 import type {
   GameStatus,
   Word500Game,
@@ -94,13 +95,18 @@ export async function getWord500DailyLeaderboard(
   }
 }
 
-export async function getWord500OverallEntries(): Promise<Word500OverallEntry[]> {
+export async function getWord500OverallEntries(
+  year: number = getGameYear(),
+): Promise<Word500OverallEntry[]> {
   try {
-    const { data } = await cachedQuery(`lb:getWord500OverallEntries`, () =>
+    const { from, to } = yearRange(year);
+    const { data } = await cachedQuery(`lb:getWord500OverallEntries:${year}`, () =>
       supabase
         .from("word500_games")
         .select("user_id, status, score, profiles(display_name, avatar_url)")
-        .neq("status", "playing"),
+        .neq("status", "playing")
+        .gte("game_date", from)
+        .lte("game_date", to),
     );
 
     const rows = (data ?? []) as Record<string, unknown>[];
